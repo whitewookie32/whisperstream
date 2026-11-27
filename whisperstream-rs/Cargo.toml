@@ -1,0 +1,40 @@
+[package]
+name = "whisperstream-rs"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Rust rebuild of Whisperstream dictation with Fish Audio and OpenAI-compatible speech services"
+publish = false
+
+[lib]
+name = "whisperstream_rs"
+path = "src/lib.rs"
+
+[[bin]]
+name = "whisperstream-rs"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_bytes = "0.11"
+rmp-serde = "1"
+toml = "0.8"
+dirs = "6"
+clap = { version = "4", features = ["derive"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-std", "io-util"] }
+futures-util = "0.3"
+reqwest = { version = "0.12", features = ["json", "multipart", "stream"] }
+tokio-tungstenite = { version = "0.26", features = ["native-tls"] }
+hound = "3"
+cpal = "0.15"
+rodio = { version = "0.20", default-features = false }
+arboard = "3"
+enigo = "0.3"
+global-hotkey = "0.7"
+tao = "0.34"
+
+[dev-dependencies]
+wiremock = "0.6"
