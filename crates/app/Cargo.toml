@@ -1,0 +1,33 @@
+[package]
+name = "whisperstream"
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+edition = "2024"
+description = "Whisperstream: hold a shortcut, speak, and the text lands in any app. Menu-bar/tray app drawn with Rune."
+
+[[bin]]
+name = "whisperstream"
+path = "src/main.rs"
+
+[features]
+default = ["tooling"]
+# Rune's headless flags (--snap, --tree, --script, --scene) for checking the windows without a screen.
+tooling = ["rune/tooling"]
+
+[dependencies]
+whisperstream-core = { workspace = true, features = ["engine"] }
+rune = { workspace = true }
+rune-kit = { workspace = true }
+rune-theme-opencode = { workspace = true }
+anyhow = { workspace = true }
+clap = { workspace = true }
+tokio = { workspace = true }
+reqwest = { workspace = true }
+arboard = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.60", features = ["Win32_System_Console"] }
+
+[build-dependencies]
+embed-resource = "3"

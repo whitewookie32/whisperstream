@@ -1,0 +1,11 @@
+[package]
+name = "xtask"
+version.workspace = true
+license.workspace = true
+publish = false
+edition = "2024"
+description = "Build chores: `cargo xtask icons` draws the icons, `cargo xtask dist` builds the installers."
+
+[dependencies]
+anyhow = { workspace = true }
+png = "0.17"

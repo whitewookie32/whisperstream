@@ -1,0 +1,29 @@
+[package]
+name = "whisperstream-setup"
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+edition = "2024"
+description = "Installs, repairs and removes Whisperstream; its window is drawn with Rune. The app is embedded in this one file."
+
+[[bin]]
+name = "whisperstream-setup"
+path = "src/main.rs"
+
+[features]
+default = ["tooling"]
+tooling = ["rune/tooling"]
+
+[dependencies]
+whisperstream-core = { workspace = true }
+rune = { workspace = true }
+rune-kit = { workspace = true }
+rune-theme-opencode = { workspace = true }
+anyhow = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+windows = { version = "0.62", features = ["Win32_System_Com", "Win32_UI_Shell", "Win32_System_Console"] }
+
+[build-dependencies]
+embed-resource = "3"

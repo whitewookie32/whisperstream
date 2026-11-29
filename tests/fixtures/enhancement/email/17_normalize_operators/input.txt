@@ -1,1 +1,0 @@
-The new threshold should be greater than ninety percent, and the batch size goes from 32 to 64.

@@ -1,0 +1,29 @@
+// Icon, manifest and version details for whisperstream.exe (embedded by build.rs).
+1 ICON "../icons/whisperstream.ico"
+1 24 "whisperstream.manifest"
+
+1 VERSIONINFO
+FILEVERSION 0,2,0,0
+PRODUCTVERSION 0,2,0,0
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "Whisperstream contributors"
+      VALUE "FileDescription", "Whisperstream"
+      VALUE "FileVersion", "0.2.0"
+      VALUE "InternalName", "whisperstream.exe"
+      VALUE "LegalCopyright", "GPL-3.0-only"
+      VALUE "OriginalFilename", "whisperstream.exe"
+      VALUE "ProductName", "Whisperstream"
+      VALUE "ProductVersion", "0.2.0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

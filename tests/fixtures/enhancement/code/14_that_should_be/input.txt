@@ -1,1 +1,0 @@
-Set timeout to thirty that should be sixty seconds.

@@ -1,8 +1,0 @@
-must_contain = [
-    "1.",
-    "2.",
-    "3.",
-    "dentist",
-    "flight",
-]
-must_not_contain = []

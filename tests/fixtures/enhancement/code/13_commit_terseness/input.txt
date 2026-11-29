@@ -1,1 +1,0 @@
-Fix null check in auth handler.

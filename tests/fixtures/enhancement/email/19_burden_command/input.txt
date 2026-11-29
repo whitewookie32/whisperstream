@@ -1,1 +1,0 @@
-please restart the staging server tonight and double check the logs in the morning don't deploy until i confirm

@@ -1,0 +1,47 @@
+[package]
+name = "whisperstream-core"
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+edition = "2021"
+description = "Whisperstream's engine: microphone capture, speech-to-text (Fish Audio, any OpenAI-compatible service), Fish Audio text-to-speech, paste, settings"
+
+[features]
+default = ["engine"]
+# Audio, speech services and pasting. The installer builds without it.
+engine = ["dep:serde_json", "dep:serde_bytes", "dep:rmp-serde", "dep:tokio", "dep:futures-util", "dep:reqwest",
+          "dep:tokio-tungstenite", "dep:hound", "dep:cpal", "dep:rodio", "dep:arboard", "dep:enigo"]
+
+[dependencies]
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+dirs = "6"
+serde_json = { version = "1", optional = true }
+serde_bytes = { version = "0.11", optional = true }
+rmp-serde = { version = "1", optional = true }
+tokio = { workspace = true, optional = true }
+futures-util = { version = "0.3", optional = true }
+reqwest = { workspace = true, optional = true }
+tokio-tungstenite = { version = "0.26", features = ["native-tls"], optional = true }
+hound = { version = "3", optional = true }
+cpal = { version = "0.15", optional = true }
+rodio = { version = "0.20", default-features = false, optional = true }
+arboard = { workspace = true, optional = true }
+enigo = { version = "0.3", optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
+winreg = "0.55"
+windows-sys = { version = "0.60", features = ["Win32_UI_Input_KeyboardAndMouse"] }
+
+[target.'cfg(not(any(target_os = "macos", windows)))'.dependencies]
+keyring = { version = "3", features = ["linux-native"] }
+
+[dev-dependencies]
+wiremock = "0.6"
+tokio = { workspace = true }

@@ -1,1 +1,0 @@
-The ci slash cd pipeline fails on the lint step because eslint can't find the config.
