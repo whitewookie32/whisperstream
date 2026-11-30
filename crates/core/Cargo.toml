@@ -10,7 +10,9 @@ description = "Whisperstream's engine: microphone capture, speech-to-text (Fish 
 default = ["engine"]
 # Audio, speech services and pasting. The installer builds without it.
 engine = ["dep:serde_json", "dep:serde_bytes", "dep:rmp-serde", "dep:tokio", "dep:futures-util", "dep:reqwest",
-          "dep:tokio-tungstenite", "dep:hound", "dep:cpal", "dep:rodio", "dep:arboard", "dep:enigo"]
+          "dep:tokio-tungstenite", "dep:hound", "dep:cpal", "dep:rodio", "dep:arboard", "dep:enigo", "dep:sha2"]
+# Speech recognition on this computer (sherpa-onnx, linked statically from its prebuilt libraries).
+local = ["engine", "dep:sherpa-onnx"]
 
 [dependencies]
 anyhow = "1"
@@ -30,6 +32,8 @@ cpal = { version = "0.15", optional = true }
 rodio = { version = "0.20", default-features = false, optional = true }
 arboard = { workspace = true, optional = true }
 enigo = { version = "0.3", optional = true }
+sha2 = { version = "0.10", optional = true }
+sherpa-onnx = { version = "=2.0.3", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }

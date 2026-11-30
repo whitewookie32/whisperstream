@@ -3,6 +3,7 @@
 //! commands; it reports back through the indicator, the tray icon and the app state. The UI
 //! thread never waits on it.
 
+use std::collections::HashMap;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -15,7 +16,7 @@ use whisperstream_core::audio::{Player, Recorder};
 use whisperstream_core::config::{Config, HotkeyMode};
 use whisperstream_core::dictation::{self, Event};
 use whisperstream_core::hold::Chord;
-use whisperstream_core::{paste, tts};
+use whisperstream_core::{models, paste, stt, tts};
 
 use crate::App;
 use crate::hud::{Hud, Phase};
@@ -33,7 +34,24 @@ pub enum Cmd {
     /// Speak text, with these settings when given (the voice page tries unsaved ones).
     Speak(String, Option<Box<Config>>),
     SpeakClipboard,
+    /// Download an on-device model (by catalog ID) into the saved models folder.
+    Download(&'static str),
+    CancelDownload(&'static str),
+    DeleteModel(&'static str),
+    /// A download ended (finished, failed or cancelled).
+    DownloadEnded(&'static str),
 }
+
+/// What the settings window shows for a model download.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Download {
+    Running(u32),
+    Failed(String),
+}
+
+/// A press shorter than this on a lone key (Right Shift) is typing, not dictation: the
+/// recording is dropped and the indicator never appears.
+const SOLO_MIN_HOLD: Duration = Duration::from_millis(300);
 
 /// The sending side, kept in the app state. Sends never block; with no engine (headless runs)
 /// they do nothing.
@@ -112,6 +130,27 @@ impl Ui {
         });
     }
 
+    /// Show the indicator after `after`, if `generation` is still the newest state.
+    fn show_later(&self, generation: u64, after: Duration, hud: bool) {
+        let ui = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(after).await;
+            if ui.generation.load(Ordering::SeqCst) != generation {
+                return;
+            }
+            ui.recording_icon(true);
+            if hud && !ui.shown.swap(true, Ordering::SeqCst) {
+                ui.hud.show();
+            }
+        });
+    }
+
+    /// Hide now, and cancel any pending show.
+    fn hide_now(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        self.hide();
+    }
+
     fn hide(&self) {
         if self.shown.swap(false, Ordering::SeqCst) {
             self.hud.hide();
@@ -138,7 +177,14 @@ impl Ui {
 
 enum Mode {
     Idle,
-    Recording { stop: oneshot::Sender<()>, watching: Arc<AtomicBool>, ticker: tokio::task::JoinHandle<()> },
+    Recording {
+        /// `true` drops the recording instead of transcribing it.
+        stop: oneshot::Sender<bool>,
+        watching: Arc<AtomicBool>,
+        ticker: tokio::task::JoinHandle<()>,
+        began: Instant,
+        solo: bool,
+    },
     /// Transcribing or pasting; another press waits until this one is done.
     Busy,
 }
@@ -146,6 +192,8 @@ enum Mode {
 async fn run(mut cfg: Config, mut rx: mpsc::UnboundedReceiver<Cmd>, me: mpsc::UnboundedSender<Cmd>, ui: Ui) {
     let mut mode = Mode::Idle;
     let mut paused = false;
+    let mut downloads: HashMap<&'static str, Arc<AtomicBool>> = HashMap::new();
+    stt::preload(&cfg);
     while let Some(cmd) = rx.recv().await {
         match cmd {
             Cmd::Hotkey => {
@@ -157,8 +205,10 @@ async fn run(mut cfg: Config, mut rx: mpsc::UnboundedReceiver<Cmd>, me: mpsc::Un
                 }
             }
             Cmd::Release => {
-                if matches!(mode, Mode::Recording { .. }) {
-                    mode = stop(mode, &ui);
+                mode = match mode {
+                    Mode::Recording { solo: true, began, .. } if began.elapsed() < SOLO_MIN_HOLD => cancel(mode, &ui),
+                    recording @ Mode::Recording { .. } => stop(recording, &ui),
+                    other => other,
                 }
             }
             Cmd::Finished => {
@@ -166,7 +216,46 @@ async fn run(mut cfg: Config, mut rx: mpsc::UnboundedReceiver<Cmd>, me: mpsc::Un
                     mode = Mode::Idle;
                 }
             }
-            Cmd::Reload(next) => cfg = *next,
+            Cmd::Reload(next) => {
+                cfg = *next;
+                stt::preload(&cfg);
+            }
+            Cmd::Download(id) => {
+                if let (Some(m), false) = (models::get(id), downloads.contains_key(id)) {
+                    let flag = Arc::new(AtomicBool::new(false));
+                    downloads.insert(id, flag.clone());
+                    download(m, cfg.local.models_dir(), flag, me.clone(), ui.clone());
+                }
+            }
+            Cmd::CancelDownload(id) => {
+                if let Some(flag) = downloads.get(id) {
+                    flag.store(true, Ordering::Relaxed);
+                }
+            }
+            Cmd::DownloadEnded(id) => {
+                downloads.remove(id);
+            }
+            Cmd::DeleteModel(id) => {
+                if let Some(m) = models::get(id) {
+                    if let Some(flag) = downloads.remove(id) {
+                        flag.store(true, Ordering::Relaxed);
+                    }
+                    stt::unload();
+                    let root = cfg.local.models_dir();
+                    let result = tokio::task::spawn_blocking(move || models::delete(&root, m)).await;
+                    let message = match result {
+                        Ok(Ok(())) => crate::Notice::Info(format!("{} deleted.", m.name)),
+                        Ok(Err(e)) => crate::Notice::Error(format!("{e:#}")),
+                        Err(e) => crate::Notice::Error(format!("{e}")),
+                    };
+                    ui.app.update(move |s, _| {
+                        s.downloads.remove(id);
+                        s.notice = Some(message);
+                        s.refresh_models();
+                    });
+                    stt::preload(&cfg);
+                }
+            }
             Cmd::Pause(on) => paused = on,
             Cmd::Speak(text, with) => speak(with.as_deref().unwrap_or(&cfg), text, &ui),
             Cmd::SpeakClipboard => {
@@ -194,8 +283,16 @@ fn start(cfg: &Config, me: &mpsc::UnboundedSender<Cmd>, ui: &Ui) -> Mode {
         (HotkeyMode::Hold, true) => Some("Release to finish".to_string()),
         _ => Some(format!("Press {} again to finish", tray::pretty_chord(&cfg.dictation.hotkey))),
     };
-    ui.set(Phase::Recording { hint }, cfg.dictation.show_overlay);
-    ui.recording_icon(true);
+    // Holding Right Shift alone is also how capitals are typed: wait out a short press before
+    // showing anything.
+    let solo = hold && chord.solo();
+    if solo {
+        let generation = ui.set(Phase::Recording { hint }, false);
+        ui.show_later(generation, SOLO_MIN_HOLD, cfg.dictation.show_overlay);
+    } else {
+        ui.set(Phase::Recording { hint }, cfg.dictation.show_overlay);
+        ui.recording_icon(true);
+    }
 
     // Hold-to-talk: shortcuts report presses only, so watch for the release.
     let watching = Arc::new(AtomicBool::new(hold));
@@ -228,7 +325,8 @@ fn start(cfg: &Config, me: &mpsc::UnboundedSender<Cmd>, ui: &Ui) -> Mode {
         }
     });
 
-    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let (stop_tx, stop_rx) = oneshot::channel::<bool>();
+    let discard = Arc::new(AtomicBool::new(false));
     let rate = recorder.sample_rate;
     let cfg = cfg.clone();
     let me = me.clone();
@@ -247,22 +345,37 @@ fn start(cfg: &Config, me: &mpsc::UnboundedSender<Cmd>, ui: &Ui) -> Mode {
                 }
             })
         };
+        let dropped = discard.clone();
         let stopped = async move {
-            let _ = stop_rx.await;
+            dropped.store(stop_rx.await.unwrap_or(false), Ordering::SeqCst);
             recorder.stop();
         };
         let result = dictation::run(&cfg, rate, audio, stopped, on_event).await;
-        deliver(&cfg, result, &ui).await;
+        if !discard.load(Ordering::SeqCst) {
+            deliver(&cfg, result, &ui).await;
+        }
         let _ = me.send(Cmd::Finished);
     });
-    Mode::Recording { stop: stop_tx, watching, ticker }
+    Mode::Recording { stop: stop_tx, watching, ticker, began: Instant::now(), solo }
+}
+
+/// Drop a recording that was too short to be dictation.
+fn cancel(mode: Mode, ui: &Ui) -> Mode {
+    if let Mode::Recording { stop, watching, ticker, .. } = mode {
+        watching.store(false, Ordering::Relaxed);
+        ticker.abort();
+        let _ = stop.send(true);
+        ui.recording_icon(false);
+        ui.hide_now();
+    }
+    Mode::Busy
 }
 
 fn stop(mode: Mode, ui: &Ui) -> Mode {
-    if let Mode::Recording { stop, watching, ticker } = mode {
+    if let Mode::Recording { stop, watching, ticker, .. } = mode {
         watching.store(false, Ordering::Relaxed);
         ticker.abort();
-        let _ = stop.send(());
+        let _ = stop.send(false);
         ui.recording_icon(false);
         ui.hud.update(|h, _| {
             if matches!(h.phase, Phase::Recording { .. }) {
@@ -319,5 +432,48 @@ fn speak(cfg: &Config, text: String, ui: &Ui) {
             Ok(()) => ui.hide_later(generation, Duration::from_millis(0)),
             Err(e) => ui.error(format!("Speaking failed: {e:#}"), true),
         }
+    });
+}
+
+/// Download a model on the engine runtime, reporting progress to the settings window.
+fn download(m: &'static models::Model, root: std::path::PathBuf, cancel: Arc<AtomicBool>, me: mpsc::UnboundedSender<Cmd>, ui: Ui) {
+    let id = m.id;
+    ui.app.update(move |s, _| {
+        s.downloads.insert(id, Download::Running(0));
+    });
+    tokio::spawn(async move {
+        let app = ui.app.clone();
+        let mut last = u32::MAX;
+        let http = reqwest::Client::new();
+        let result = models::download(&http, &root, m, &cancel, |p| {
+            let pct = p.percent();
+            if pct != last {
+                last = pct;
+                app.update(move |s, _| {
+                    s.downloads.insert(id, Download::Running(pct));
+                });
+            }
+        })
+        .await;
+        let cancelled = cancel.load(Ordering::Relaxed);
+        ui.app.update(move |s, _| {
+            match result {
+                Ok(()) => {
+                    s.downloads.remove(id);
+                    s.notice = Some(crate::Notice::Info(format!("{} is ready.", m.name)));
+                }
+                Err(_) if cancelled => {
+                    s.downloads.remove(id);
+                    s.notice = Some(crate::Notice::Info(format!("{} download paused. Download again to resume.", m.name)));
+                }
+                Err(e) => {
+                    let msg = format!("{e:#}");
+                    s.downloads.insert(id, Download::Failed(msg.clone()));
+                    s.notice = Some(crate::Notice::Error(format!("{} download failed: {msg}", m.name)));
+                }
+            }
+            s.refresh_models();
+        });
+        let _ = me.send(Cmd::DownloadEnded(id));
     });
 }

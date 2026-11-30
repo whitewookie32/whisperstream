@@ -18,6 +18,8 @@ pub enum SttProvider {
     Fish,
     /// Any OpenAI-compatible `POST {base_url}/audio/transcriptions` service.
     Openai,
+    /// On this computer, with a downloaded model (see [`crate::models`]).
+    Local,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -27,7 +29,33 @@ pub struct Config {
     pub tts: TtsConfig,
     pub fish: FishConfig,
     pub openai: OpenAiConfig,
+    pub local: LocalConfig,
     pub dictation: DictationConfig,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LocalConfig {
+    /// A model ID from the catalog, or "auto" (empty) to pick one for the language.
+    pub model: String,
+    /// Where models are kept. Empty uses the app's data folder.
+    pub models_dir: String,
+    /// Recognition threads. 0 uses the original's defaults (4, or 6 for Cohere).
+    pub threads: u32,
+}
+
+impl LocalConfig {
+    pub fn models_dir(&self) -> PathBuf {
+        if self.models_dir.trim().is_empty() {
+            dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("whisperstream").join("models")
+        } else {
+            PathBuf::from(self.models_dir.trim())
+        }
+    }
+
+    pub fn is_auto(&self) -> bool {
+        matches!(self.model.trim(), "" | "auto")
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -154,14 +182,9 @@ impl Default for DictationConfig {
     }
 }
 
-/// The default dictation shortcut. On Windows a chord of Alt alone would hand focus to the
-/// active window's menu bar when Alt is released, so Ctrl joins it.
+/// The default dictation shortcut: Right Shift on its own, as in the original Whisperstream.
 pub fn default_hotkey() -> &'static str {
-    if cfg!(windows) {
-        "ctrl+alt+space"
-    } else {
-        "alt+space"
-    }
+    crate::hold::RIGHT_SHIFT
 }
 
 /// The key from the environment variable, else the one saved in the credential store, else the
@@ -245,6 +268,16 @@ mod tests {
         let back: Config = toml::from_str(&c.to_toml().unwrap()).unwrap();
         assert_eq!(back.stt.provider, SttProvider::FishRealtime);
         assert_eq!(back.dictation.hotkey_mode, HotkeyMode::Hold);
+        assert_eq!(back.dictation.hotkey, "rightshift");
+        assert!(back.local.is_auto());
+    }
+
+    #[test]
+    fn local_provider_parses() {
+        let c: Config = toml::from_str("[stt]\nprovider = \"local\"\n[local]\nmodel = \"qwen3-asr-0.6b-int8\"\nmodels_dir = \"/m\"\n").unwrap();
+        assert_eq!(c.stt.provider, SttProvider::Local);
+        assert!(!c.local.is_auto());
+        assert_eq!(c.local.models_dir(), PathBuf::from("/m"));
     }
 
     #[test]

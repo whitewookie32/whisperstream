@@ -26,6 +26,11 @@ tokio = { workspace = true }
 reqwest = { workspace = true }
 arboard = { workspace = true }
 
+# On-device recognition links sherpa-onnx's prebuilt static libraries, which exist for macOS and
+# for Windows with the MSVC toolchain (not the mingw cross-build).
+[target.'cfg(any(target_os = "macos", all(windows, target_env = "msvc")))'.dependencies]
+whisperstream-core = { workspace = true, features = ["engine", "local"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.60", features = ["Win32_System_Console"] }
 

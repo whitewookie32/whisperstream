@@ -9,7 +9,7 @@ use tokio::sync::{mpsc, oneshot};
 use whisperstream_core::audio::{Pcm, Player, Recorder};
 use whisperstream_core::config::{Config, SttProvider};
 use whisperstream_core::dictation::{self, Event};
-use whisperstream_core::{paste, stt, tts};
+use whisperstream_core::{models, paste, stt, tts};
 
 #[derive(Parser)]
 #[command(name = "whisperstream", version, about = "Dictation into any app with Fish Audio or any OpenAI-compatible speech service.\nRun with no command to start the menu-bar app.")]
@@ -17,7 +17,7 @@ struct Cli {
     /// Config file (default: the platform config folder).
     #[arg(long, global = true)]
     config: Option<PathBuf>,
-    /// Override the speech-to-text provider: fish-realtime, fish or openai.
+    /// Override the speech-to-text provider: local, fish-realtime, fish or openai.
     #[arg(long, global = true, value_parser = parse_provider)]
     provider: Option<SttProvider>,
     /// Language hint (ISO 639-1, e.g. "en").
@@ -53,11 +53,26 @@ enum Cmd {
         #[arg(long)]
         voice: Option<String>,
     },
+    /// List, download or delete on-device speech models.
+    Models {
+        #[command(subcommand)]
+        action: ModelsCmd,
+    },
     /// Manage the config file.
     Config {
         #[command(subcommand)]
         action: ConfigCmd,
     },
+}
+
+#[derive(Subcommand)]
+enum ModelsCmd {
+    /// Show each model, its size and whether it's downloaded.
+    List,
+    /// Download a model (resumes an interrupted download).
+    Download { id: String },
+    /// Delete a downloaded model.
+    Delete { id: String },
 }
 
 #[derive(Subcommand)]
@@ -78,7 +93,8 @@ fn parse_provider(s: &str) -> Result<SttProvider, String> {
         "fish-realtime" => Ok(SttProvider::FishRealtime),
         "fish" => Ok(SttProvider::Fish),
         "openai" => Ok(SttProvider::Openai),
-        _ => Err("expected fish-realtime, fish or openai".into()),
+        "local" => Ok(SttProvider::Local),
+        _ => Err("expected local, fish-realtime, fish or openai".into()),
     }
 }
 
@@ -96,7 +112,7 @@ fn preview(ev: Event) {
 }
 
 /// Commands the program answers without starting the app.
-pub const COMMANDS: &[&str] = &["dictate", "transcribe", "speak", "config", "help", "--help", "-h", "--version", "-V"];
+pub const COMMANDS: &[&str] = &["dictate", "transcribe", "speak", "models", "config", "help", "--help", "-h", "--version", "-V"];
 
 pub fn main() -> Result<()> {
     let cli = Cli::parse();
@@ -214,7 +230,51 @@ async fn run_async(cmd: Cmd, mut cfg: Config) -> Result<()> {
                 }
             }
         }
+        Cmd::Models { action } => models_cmd(action, &cfg).await?,
         Cmd::Config { .. } => unreachable!(),
+    }
+    Ok(())
+}
+
+fn model(id: &str) -> Result<&'static models::Model> {
+    match models::get(id) {
+        Some(m) => Ok(m),
+        None => bail!("No model \"{id}\". Run `whisperstream models list` for the IDs."),
+    }
+}
+
+async fn models_cmd(action: ModelsCmd, cfg: &Config) -> Result<()> {
+    let root = cfg.local.models_dir();
+    match action {
+        ModelsCmd::List => {
+            let using = models::resolve(&cfg.local.model, &cfg.stt.language).id;
+            println!("Models folder: {}", root.display());
+            for m in models::CATALOG {
+                let state = if models::is_installed(&root, m) { "downloaded" } else { "-" };
+                let mark = if m.id == using { "*" } else { " " };
+                println!("{mark} {:<34} {:<20} {:>7}  {state}", m.id, m.name, models::human_size(m.size()));
+            }
+            println!("* = the model local transcription uses with these settings");
+        }
+        ModelsCmd::Download { id } => {
+            let m = model(&id)?;
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            let mut last = u32::MAX;
+            models::download(&reqwest::Client::new(), &root, m, &cancel, |p| {
+                if p.percent() != last {
+                    last = p.percent();
+                    eprint!("\r{}: {}% of {}", m.name, last, models::human_size(p.total));
+                }
+            })
+            .await?;
+            eprintln!();
+            println!("{} is ready in {}", m.name, models::model_dir(&root, m).display());
+        }
+        ModelsCmd::Delete { id } => {
+            let m = model(&id)?;
+            models::delete(&root, m)?;
+            println!("Deleted {}", m.name);
+        }
     }
     Ok(())
 }

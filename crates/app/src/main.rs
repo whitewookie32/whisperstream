@@ -13,15 +13,19 @@ mod hud;
 mod tray;
 mod ui;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rune::{App as RuneApp, AppHandle, AppSpec, KeyEvent, Shortcut, ShortcutError, ShortcutId, TextEdit, Tray, TrayEvent, TraySpec, Tx};
 use rune_kit::ShortcutRecorderState;
 use whisperstream_core::config::{Config, HotkeyMode, SttProvider};
+use whisperstream_core::hold::{self, Chord};
 use whisperstream_core::keys::{self, Service};
+use whisperstream_core::models;
 
-use engine::{Cmd, Engine};
+use engine::{Cmd, Download, Engine};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
@@ -79,6 +83,8 @@ pub struct Form {
     pub tts_model: TextEdit,
     pub latency: String,
     pub try_text: TextEdit,
+    /// "auto" or a model ID.
+    pub local_model: String,
 }
 
 impl Form {
@@ -99,6 +105,7 @@ impl Form {
             tts_model: TextEdit::new(&cfg.fish.tts_model),
             latency: cfg.fish.latency.clone(),
             try_text: TextEdit::new("Hello from Whisperstream. Your Acme order of PTFE gaskets has shipped."),
+            local_model: if cfg.local.is_auto() { "auto".into() } else { cfg.local.model.clone() },
         }
     }
 
@@ -125,7 +132,49 @@ impl Form {
         c.fish.voice_id = text(&self.voice_id);
         c.fish.tts_model = or(&self.tts_model, &d.fish.tts_model);
         c.fish.latency = self.latency.clone();
+        c.local.model = if self.local_model == "auto" && cfg.local.model.is_empty() { String::new() } else { self.local_model.clone() };
         c
+    }
+}
+
+/// How the dictation shortcut is being listened for.
+pub enum Listening {
+    /// A system-wide shortcut registered through Rune.
+    Shortcut(ShortcutId),
+    /// A lone key (Right Shift) the app polls for itself; stops when dropped.
+    Solo(SoloWatch),
+}
+
+/// Watches a lone key such as Right Shift and sends a press to the engine each time it goes
+/// down by itself. Stops when dropped.
+pub struct SoloWatch(Arc<AtomicBool>);
+
+impl SoloWatch {
+    fn start(chord: Chord, engine: Engine) -> SoloWatch {
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = stop.clone();
+        std::thread::Builder::new()
+            .name("whisperstream-solo-key".into())
+            .spawn(move || {
+                // Start as "held" so a key already down when this begins doesn't count.
+                let mut was_down = true;
+                while !flag.load(Ordering::Relaxed) {
+                    let down = chord.is_held();
+                    if down && !was_down && chord.solo_pressed_alone() {
+                        engine.send(Cmd::Hotkey);
+                    }
+                    was_down = down;
+                    std::thread::sleep(std::time::Duration::from_millis(12));
+                }
+            })
+            .expect("starting the shortcut watcher");
+        SoloWatch(stop)
+    }
+}
+
+impl Drop for SoloWatch {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
     }
 }
 
@@ -136,7 +185,12 @@ pub struct App {
     pub cfg: Config,
     pub form: Form,
     pub hotkey: ShortcutRecorderState,
-    pub shortcut: Option<ShortcutId>,
+    pub shortcut: Option<Listening>,
+    /// The General page shows the shortcut recorder rather than the Right Shift choice.
+    pub custom_hotkey: bool,
+    pub downloads: HashMap<&'static str, Download>,
+    /// Which catalog models are downloaded, by ID (refreshed after downloads and deletes).
+    pub installed: HashMap<&'static str, bool>,
     pub handle: Option<AppHandle<App>>,
     pub engine: Engine,
     pub tray: tray::Slot,
@@ -160,13 +214,17 @@ impl App {
             Err(e) => (Config::default(), Some(Notice::Error(format!("{e:#}")))),
         };
         let hotkey = ShortcutRecorderState::new(cfg.dictation.hotkey.parse::<Shortcut>().ok());
-        App {
+        let custom_hotkey = !Chord::parse(&cfg.dictation.hotkey).solo();
+        let mut app = App {
             page: Page::General,
             form: Form::from(&cfg),
             path,
             cfg,
             hotkey,
             shortcut: None,
+            custom_hotkey,
+            downloads: HashMap::new(),
+            installed: HashMap::new(),
             handle: None,
             engine: Engine::default(),
             tray: Arc::new(Mutex::new(None)),
@@ -176,7 +234,18 @@ impl App {
             key_hints: Service::ALL.map(|s| keys::get(s).map(|k| keys::hint(&k))),
             notice,
             last_text: None,
-        }
+        };
+        app.refresh_models();
+        app
+    }
+
+    pub fn refresh_models(&mut self) {
+        let root = self.cfg.local.models_dir();
+        self.installed = models::CATALOG.iter().map(|m| (m.id, models::is_installed(&root, m))).collect();
+    }
+
+    pub fn models_dir(&self) -> PathBuf {
+        self.cfg.local.models_dir()
     }
 
     pub fn dirty(&self) -> bool {
@@ -210,8 +279,29 @@ impl App {
         })
     }
 
+    fn stop_listening(&mut self) {
+        match self.shortcut.take() {
+            Some(Listening::Shortcut(old)) => {
+                if let Some(handle) = &self.handle {
+                    let _ = handle.unregister_shortcut(old);
+                }
+            }
+            Some(Listening::Solo(watch)) => drop(watch),
+            None => {}
+        }
+    }
+
     /// At start: register the saved shortcut. A failure shows on the General page.
     fn register_saved(&mut self) {
+        let chord = Chord::parse(&self.cfg.dictation.hotkey);
+        if chord.solo() {
+            if chord.trackable() {
+                self.shortcut = Some(Listening::Solo(SoloWatch::start(chord, self.engine.clone())));
+            } else {
+                self.notice = Some(Notice::Error("Right Shift on its own works on macOS and Windows only. Pick another shortcut on the General page.".into()));
+            }
+            return;
+        }
         let Ok(shortcut) = self.cfg.dictation.hotkey.parse::<Shortcut>() else {
             if !self.cfg.dictation.hotkey.is_empty() {
                 self.notice = Some(Notice::Error(format!("\"{}\" isn't a shortcut. Pick another on the General page.", self.cfg.dictation.hotkey)));
@@ -220,7 +310,7 @@ impl App {
             return;
         };
         match self.register(&shortcut) {
-            Ok(id) => self.shortcut = Some(id),
+            Ok(id) => self.shortcut = Some(Listening::Shortcut(id)),
             Err(e) => {
                 self.hotkey.mark_unregistered();
                 self.notice = Some(Notice::Error(format!(
@@ -238,11 +328,44 @@ impl App {
             Some(sc) => Some(self.register(sc)?),
             None => None,
         };
-        if let (Some(old), Some(handle)) = (self.shortcut.take(), &self.handle) {
-            let _ = handle.unregister_shortcut(old);
+        self.stop_listening();
+        self.shortcut = id.map(Listening::Shortcut);
+        self.custom_hotkey = true;
+        self.save_hotkey(shortcut.map(|s| s.to_string()).unwrap_or_default());
+        Ok(())
+    }
+
+    /// Dictate with Right Shift alone, as the original app does by default. Saved at once.
+    pub fn use_right_shift(&mut self) {
+        self.custom_hotkey = false;
+        if Chord::parse(&self.cfg.dictation.hotkey).solo() && self.shortcut.is_some() {
+            return;
         }
-        self.shortcut = id;
-        let chord = shortcut.map(|s| s.to_string()).unwrap_or_default();
+        let chord = Chord::parse(hold::RIGHT_SHIFT);
+        if !chord.trackable() {
+            self.notice = Some(Notice::Error("Right Shift on its own works on macOS and Windows only.".into()));
+            return;
+        }
+        self.stop_listening();
+        self.shortcut = Some(Listening::Solo(SoloWatch::start(chord, self.engine.clone())));
+        self.save_hotkey(hold::RIGHT_SHIFT.to_string());
+    }
+
+    /// Show the recorder; the recorded chord replaces Right Shift once picked. A chord
+    /// recorded earlier comes back straight away.
+    pub fn use_custom_hotkey(&mut self) {
+        self.custom_hotkey = true;
+        if let Some(previous) = self.hotkey.shortcut().cloned() {
+            if let Err(e) = self.change_hotkey(Some(&previous)) {
+                self.notice = Some(Notice::Error(format!(
+                    "The dictation shortcut isn't working: {}",
+                    rune_kit::shortcut_error_message(&e, Some(&previous))
+                )));
+            }
+        }
+    }
+
+    fn save_hotkey(&mut self, chord: String) {
         let mut saved = self.cfg.clone();
         saved.dictation.hotkey = chord.clone();
         match saved.save(&self.path) {
@@ -255,7 +378,11 @@ impl App {
             }
             Err(e) => self.notice = Some(Notice::Error(format!("{e:#}"))),
         }
-        Ok(())
+    }
+
+    pub fn download_model(&mut self, id: &'static str) {
+        self.downloads.remove(id);
+        self.engine.send(Cmd::Download(id));
     }
 
     pub fn toggle_autostart(&mut self) {
@@ -426,6 +553,12 @@ fn main() {
             ("edited", |s| {
                 s.form.paste = !s.form.paste;
                 s.form.language = TextEdit::new("en");
+            }),
+            ("local", |s| {
+                s.page = Page::Transcription;
+                s.form.provider = SttProvider::Local;
+                s.installed.insert(models::PARAKEET_V2, true);
+                s.downloads.insert(models::QWEN3, Download::Running(42));
             }),
             ("error", |s| s.notice = Some(Notice::Error("No Fish Audio API key. Add one in Settings, API keys.".into()))),
         ],

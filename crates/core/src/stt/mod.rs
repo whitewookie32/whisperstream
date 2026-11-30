@@ -2,7 +2,27 @@
 
 pub mod fish;
 pub mod fish_realtime;
+#[cfg(feature = "local")]
+pub mod local;
 pub mod openai;
+
+/// Whether this build can recognise speech on this computer.
+pub const LOCAL_AVAILABLE: bool = cfg!(feature = "local");
+
+/// Load the on-device model for these settings in the background (or free it when another
+/// service is chosen). Does nothing in builds without on-device recognition.
+pub fn preload(cfg: &Config) {
+    #[cfg(feature = "local")]
+    local::preload(cfg);
+    #[cfg(not(feature = "local"))]
+    let _ = cfg;
+}
+
+/// Free the on-device model's memory.
+pub fn unload() {
+    #[cfg(feature = "local")]
+    local::unload();
+}
 
 use crate::audio::Pcm;
 use crate::config::{Config, SttProvider};
@@ -31,5 +51,9 @@ pub async fn transcribe(cfg: &Config, pcm: &Pcm) -> Result<String> {
     match cfg.stt.provider {
         SttProvider::Fish | SttProvider::FishRealtime => fish::transcribe(&http, &cfg.fish, &cfg.stt, pcm).await,
         SttProvider::Openai => openai::transcribe(&http, &cfg.openai, &cfg.stt, pcm).await,
+        #[cfg(feature = "local")]
+        SttProvider::Local => local::transcribe(cfg, pcm).await,
+        #[cfg(not(feature = "local"))]
+        SttProvider::Local => anyhow::bail!("This build of Whisperstream can't transcribe on this computer. Pick another service in Settings, Transcription."),
     }
 }

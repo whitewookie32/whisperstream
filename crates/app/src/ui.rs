@@ -7,7 +7,10 @@ use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl, ShortcutRecorder, S
 use rune_theme_opencode::icons as oc;
 use whisperstream_core::config::{HotkeyMode, SttProvider};
 use whisperstream_core::keys::Service;
+use whisperstream_core::models::{self, Model};
+use whisperstream_core::stt::LOCAL_AVAILABLE;
 
+use crate::engine::Download;
 use crate::{App, Notice, Page};
 
 const SIDEBAR_W: f32 = 210.0;
@@ -162,10 +165,16 @@ fn field(k: &Kit, id: &'static str, label: &str, edit: &rune::TextEdit, placehol
 fn general(s: &App, k: &Kit, hair: f32) -> El {
     let f = &s.form;
     let recorder = ShortcutRecorder::new("hotkey", &s.hotkey, |s: &mut App| &mut s.hotkey)
-        .label("Dictation shortcut")
+        .label("Custom shortcut")
         .width(CONTROL_W)
         .on_change(|s: &mut App, shortcut, _tx| s.change_hotkey(shortcut))
         .build(k);
+    let which = SegmentedControl::new(&["Right Shift", "Custom"], Some(if s.custom_hotkey { 1 } else { 0 }))
+        .label("Dictation shortcut")
+        .width(Some(CONTROL_W))
+        .on_pick(|s: &mut App, i: usize, _tx: &mut Tx| if i == 0 { s.use_right_shift() } else { s.use_custom_hotkey() })
+        .build(k)
+        .key("hotkey-kind");
     let mode = SegmentedControl::new(&["Hold to talk", "Press to toggle"], Some(if f.mode == HotkeyMode::Hold { 0 } else { 1 }))
         .label("How the shortcut works")
         .width(Some(CONTROL_W))
@@ -173,12 +182,21 @@ fn general(s: &App, k: &Kit, hair: f32) -> El {
         .build(k)
         .key("mode");
     let hold_help = if cfg!(target_os = "macos") {
-        "Hold: recording stops when you let go of the modifier keys. Press: press once to start, again to finish."
+        "Hold: recording stops when you let go of the modifier keys (with Right Shift, a short tap is ignored so capitals still work). Press: press once to start, again to finish."
     } else {
         "Hold: recording stops when you let go. Press: press once to start, again to finish."
     };
-    let rows = vec![
-        setting(k, "hotkey", "Dictation shortcut", "Works in every app. Click, then press the new keys. Esc cancels, Backspace clears.", recorder),
+    let mut rows = vec![setting(
+        k,
+        "hotkey-kind",
+        "Dictation shortcut",
+        "Works in every app. Right Shift on its own, as in the original Whisperstream, or a key combination of your choice.",
+        which,
+    )];
+    if s.custom_hotkey {
+        rows.push(setting(k, "hotkey", "Custom shortcut", "Click, then press the new keys. Esc cancels, Backspace clears.", recorder));
+    }
+    rows.extend([
         setting(k, "mode", "Shortcut style", hold_help, mode),
         setting(k, "paste", "Paste into the active app", "Off: the text is only copied to the clipboard.", switch(k, "paste", "Paste into the active app", f.paste, |s| s.form.paste = !s.form.paste)),
         setting(k, "restore", "Keep my clipboard", "Put back what was on the clipboard after pasting.", switch(k, "restore", "Keep my clipboard", f.restore, |s| s.form.restore = !s.form.restore)),
@@ -190,7 +208,7 @@ fn general(s: &App, k: &Kit, hair: f32) -> El {
             "Applies right away.",
             Switch::new(s.autostart).label("Start at login").hide_label().on_toggle(|s: &mut App| s.toggle_autostart()).build(k).key("autostart"),
         ),
-    ];
+    ]);
     let mut page = col().child(header(k, "General", "Hold the shortcut, speak, let go: the text lands where your cursor is.")).child(card(k, hair, "card", rows));
     if let Some(last) = &s.last_text {
         page = page.child(
@@ -204,35 +222,57 @@ fn general(s: &App, k: &Kit, hair: f32) -> El {
     page
 }
 
-const PROVIDERS: [(SttProvider, &str); 3] =
-    [(SttProvider::FishRealtime, "Fish live"), (SttProvider::Fish, "Fish"), (SttProvider::Openai, "OpenAI-style")];
+const PROVIDERS: [(SttProvider, &str); 4] = [
+    (SttProvider::Local, "Local"),
+    (SttProvider::FishRealtime, "Fish live"),
+    (SttProvider::Fish, "Fish"),
+    (SttProvider::Openai, "OpenAI-style"),
+];
+
+fn providers() -> &'static [(SttProvider, &'static str)] {
+    if LOCAL_AVAILABLE { &PROVIDERS } else { &PROVIDERS[1..] }
+}
 
 fn transcription(s: &App, k: &Kit, hair: f32) -> El {
     let f = &s.form;
-    let current = PROVIDERS.iter().position(|(p, _)| *p == f.provider);
-    let labels: Vec<&str> = PROVIDERS.iter().map(|(_, l)| *l).collect();
+    let current = providers().iter().position(|(p, _)| *p == f.provider);
+    let labels: Vec<&str> = providers().iter().map(|(_, l)| *l).collect();
     let provider = SegmentedControl::new(&labels, current)
         .label("Speech-to-text service")
-        .width(Some(CONTROL_W + 60.0))
-        .on_pick(|s: &mut App, i: usize, _tx: &mut Tx| s.form.provider = PROVIDERS[i].0)
+        .width(Some(CONTROL_W + 80.0))
+        .on_pick(|s: &mut App, i: usize, _tx: &mut Tx| s.form.provider = providers()[i].0)
         .build(k)
         .key("provider");
     let provider_help = match f.provider {
         SttProvider::FishRealtime => "Fish Audio, streamed while you speak: words show up live and text is ready the moment you stop.",
         SttProvider::Fish => "Fish Audio, sent in one piece after you stop.",
         SttProvider::Openai => "Any service with an OpenAI-style /audio/transcriptions endpoint: OpenAI, Groq, Fish Audio's compatible API or a local server.",
+        SttProvider::Local if LOCAL_AVAILABLE => "On this computer with a downloaded model. Nothing leaves your machine.",
+        SttProvider::Local => "This build can't transcribe on this computer. Pick another service.",
     };
     let mut rows = vec![
         setting(k, "provider", "Service", provider_help, provider),
-        setting(k, "language", "Language", "A code such as en, es or de. Empty detects it.", field(k, "language", "Language", &f.language, "Automatic", |s| &mut s.form.language)),
         setting(
+            k,
+            "language",
+            "Language",
+            if f.provider == SttProvider::Local {
+                "A code such as en, es or de. Picks the recommended model; empty means English."
+            } else {
+                "A code such as en, es or de. Empty detects it."
+            },
+            field(k, "language", "Language", &f.language, if f.provider == SttProvider::Local { "English" } else { "Automatic" }, |s| &mut s.form.language),
+        ),
+    ];
+    if f.provider != SttProvider::Local {
+        rows.push(setting(
             k,
             "terms",
             "Words to recognise",
             "Names and jargon, separated by commas.",
             field(k, "terms", "Words to recognise", &f.terms, "Acme, PTFE, …", |s| &mut s.form.terms),
-        ),
-    ];
+        ));
+    }
     match f.provider {
         SttProvider::FishRealtime => rows.push(setting(
             k,
@@ -264,8 +304,119 @@ fn transcription(s: &App, k: &Kit, hair: f32) -> El {
                 field(k, "openai-model", "Model", &f.openai_model, "gpt-4o-transcribe", |s| &mut s.form.openai_model),
             ));
         }
+        SttProvider::Local => {
+            let auto = f.local_model == "auto";
+            rows.push(setting(
+                k,
+                "local-auto",
+                "Choose the model for my language",
+                "Parakeet v2 for English, Parakeet v3 for its 25 languages, Qwen3 ASR for the rest. Off: pick one below.",
+                switch(k, "local-auto", "Choose the model for my language", auto, |s| {
+                    s.form.local_model = if s.form.local_model == "auto" {
+                        models::resolve("auto", &s.form.language.text).id.to_string()
+                    } else {
+                        "auto".into()
+                    }
+                }),
+            ));
+        }
     }
-    col().child(header(k, "Transcription", "Which service turns your speech into text.")).child(card(k, hair, "card", rows))
+    let mut page = col().child(header(k, "Transcription", "Which service turns your speech into text.")).child(card(k, hair, "card", rows));
+    if f.provider == SttProvider::Local && LOCAL_AVAILABLE {
+        page = page.child(local_models(s, k, hair));
+    }
+    page
+}
+
+fn languages(m: &Model) -> &'static str {
+    match m.id {
+        models::PARAKEET_V2 => "English",
+        models::PARAKEET_V3 => "25 European languages",
+        models::QWEN3 => "30 languages, including Chinese, Japanese and Korean",
+        models::COHERE => "14 languages; needs more memory",
+        _ => "",
+    }
+}
+
+fn local_models(s: &App, k: &Kit, hair: f32) -> El {
+    let f = &s.form;
+    let in_use = models::resolve(&f.local_model, &f.language.text).id;
+    let rows = models::CATALOG
+        .iter()
+        .map(|m| {
+            let id = m.id;
+            let installed = s.installed.get(id).copied().unwrap_or(false);
+            let using = id == in_use;
+            let state = s.downloads.get(id);
+            let mut status = match (state, installed) {
+                (Some(Download::Running(pct)), _) => format!("Downloading, {pct}%"),
+                (Some(Download::Failed(e)), _) => format!("Download failed: {}", e.lines().next().unwrap_or_default()),
+                (None, true) => "Downloaded".into(),
+                (None, false) => "Not downloaded".into(),
+            };
+            if using {
+                status.push_str(if installed { " · In use" } else { " · Selected: download it to dictate" });
+            }
+            let help = format!("{} · {} · {status}", languages(m), models::human_size(m.size()));
+            let mut controls = row().key(format!("model-{id}-controls")).gap(6.0).center_y();
+            match state {
+                Some(Download::Running(_)) => {
+                    controls = controls.child(
+                        Button::new("Stop").variant(ButtonVariant::Neutral).on_press(move |s: &mut App| s.engine.send(crate::engine::Cmd::CancelDownload(id))).build(k).key(format!("model-{id}-stop")),
+                    );
+                }
+                _ if !installed => {
+                    let label = if matches!(state, Some(Download::Failed(_))) { "Retry" } else { "Download" };
+                    controls = controls.child(
+                        Button::new(label).variant(ButtonVariant::Neutral).on_press(move |s: &mut App| s.download_model(id)).build(k).key(format!("model-{id}-download")),
+                    );
+                }
+                _ => {}
+            }
+            if !using && f.local_model != "auto" && !matches!(state, Some(Download::Running(_))) {
+                controls = controls.child(
+                    Button::new("Use").variant(ButtonVariant::Neutral).on_press(move |s: &mut App| s.form.local_model = id.to_string()).build(k).key(format!("model-{id}-use")),
+                );
+            }
+            if installed && !matches!(state, Some(Download::Running(_))) {
+                controls = controls.child(
+                    Button::new("Delete")
+                        .variant(ButtonVariant::Ghost)
+                        .disabled(using)
+                        .on_press(move |s: &mut App| s.engine.send(crate::engine::Cmd::DeleteModel(id)))
+                        .build(k)
+                        .key(format!("model-{id}-delete")),
+                );
+            }
+            setting(k, &format!("model-{id}"), m.name, &help, controls)
+        })
+        .collect::<Vec<_>>();
+    let folder = s.models_dir();
+    col()
+        .key("local-models")
+        .gap(8.0)
+        .child(text("Models").key("models-title").role("heading").font(k.ty.ui_medium).color(k.c.text_base))
+        .child(card(k, hair, "models-card", rows))
+        .child(
+            row()
+                .key("models-folder")
+                .gap(8.0)
+                .center_y()
+                .child(text(format!("Kept in {}", folder.display())).key("models-folder-text").font(k.ty.ui).color(k.c.text_muted).grow(1.0).shrink().truncate())
+                .child(
+                    Button::new("Show")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press_tx(|s: &mut App, tx: &mut Tx| {
+                            let dir = s.models_dir();
+                            let _ = std::fs::create_dir_all(&dir);
+                            if let Err(e) = tx.open_path(&dir) {
+                                s.notice = Some(Notice::Error(format!("Cannot open {}: {e:?}", dir.display())));
+                            }
+                        })
+                        .build(k)
+                        .key("show-models-folder"),
+                ),
+        )
 }
 
 const LATENCIES: [(&str, &str); 3] = [("low", "Low"), ("normal", "Normal"), ("balanced", "Balanced")];

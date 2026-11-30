@@ -26,6 +26,9 @@ pub fn menu(paused: bool, hotkey: &str) -> Vec<TrayItem> {
 /// `ctrl+alt+space` as people write it: `Ctrl+Alt+Space`, or `⌥Space` on a Mac.
 pub fn pretty_chord(chord: &str) -> String {
     let mac = cfg!(target_os = "macos");
+    if whisperstream_core::hold::Chord::parse(chord).solo() {
+        return if mac { "Right ⇧".into() } else { "Right Shift".into() };
+    }
     let parts: Vec<String> = chord
         .split('+')
         .map(|p| match (p, mac) {

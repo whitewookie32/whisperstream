@@ -13,6 +13,8 @@ pub mod audio;
 #[cfg(feature = "engine")]
 pub mod dictation;
 #[cfg(feature = "engine")]
+pub mod models;
+#[cfg(feature = "engine")]
 pub mod paste;
 #[cfg(feature = "engine")]
 pub mod stt;

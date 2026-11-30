@@ -4,6 +4,12 @@
 //! current key state every few milliseconds. macOS answers for modifier keys without any extra
 //! permission, so there the recording ends when a modifier of the chord is released; Windows
 //! answers for every key.
+//!
+//! Right Shift on its own (the original Whisperstream's default) can't be registered as a system
+//! shortcut at all, so the app watches it with the same state queries: see [`Chord::solo`].
+
+/// The saved name of the Right Shift shortcut.
+pub const RIGHT_SHIFT: &str = "rightshift";
 
 /// A shortcut in Rune's `ctrl+alt+shift+super+key` form, split into its parts.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -13,6 +19,8 @@ pub struct Chord {
     pub shift: bool,
     pub super_key: bool,
     pub key: String,
+    /// Right Shift by itself.
+    pub right_shift: bool,
 }
 
 impl Chord {
@@ -24,11 +32,17 @@ impl Chord {
                 "alt" | "option" | "opt" => c.alt = true,
                 "shift" => c.shift = true,
                 "super" | "cmd" | "command" | "meta" | "win" | "logo" => c.super_key = true,
+                "rightshift" | "right shift" | "right_shift" | "shift_r" | "rshift" => c.right_shift = true,
                 "" => {}
                 _ => c.key = part,
             }
         }
         c
+    }
+
+    /// A lone key the system can't register as a shortcut; the app watches for it itself.
+    pub fn solo(&self) -> bool {
+        self.right_shift && !self.ctrl && !self.alt && !self.super_key && !self.shift && self.key.is_empty()
     }
 
     pub fn has_modifier(&self) -> bool {
@@ -37,6 +51,9 @@ impl Chord {
 
     /// Whether this platform can tell when the chord is released.
     pub fn trackable(&self) -> bool {
+        if self.solo() {
+            return cfg!(any(target_os = "macos", windows));
+        }
         if cfg!(windows) {
             self.has_modifier() || vk(&self.key).is_some()
         } else {
@@ -47,7 +64,16 @@ impl Chord {
     /// True while every part the system can report is held. False when the chord can't be
     /// tracked here (see [`Chord::trackable`]).
     pub fn is_held(&self) -> bool {
+        if self.solo() {
+            return self.trackable() && platform::right_shift();
+        }
         self.trackable() && platform::held(self)
+    }
+
+    /// True when the solo key is down with no Ctrl, Alt, Cmd/Win or left Shift, so that
+    /// shortcuts such as Cmd+Shift+K don't start a dictation.
+    pub fn solo_pressed_alone(&self) -> bool {
+        self.solo() && self.trackable() && platform::right_shift() && !platform::other_modifiers()
     }
 }
 
@@ -106,8 +132,32 @@ mod platform {
     const CONTROL: u64 = 0x0004_0000;
     const ALTERNATE: u64 = 0x0008_0000;
     const COMMAND: u64 = 0x0010_0000;
+    /// Device-dependent bits (NX_DEVICELSHIFTKEYMASK, NX_DEVICERSHIFTKEYMASK).
+    const LEFT_SHIFT: u64 = 0x0000_0002;
+    const RIGHT_SHIFT: u64 = 0x0000_0004;
+    /// kVK_RightShift
+    const RIGHT_SHIFT_KEYCODE: u16 = 0x3C;
     /// kCGEventSourceStateCombinedSessionState
     const COMBINED: i32 = 0;
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGEventSourceKeyState(state_id: i32, key: u16) -> bool;
+    }
+
+    fn flags() -> u64 {
+        // SAFETY: a pure query of the current modifier state; no pointers involved.
+        unsafe { CGEventSourceFlagsState(COMBINED) }
+    }
+
+    pub fn right_shift() -> bool {
+        // SAFETY: as above, a pure query for one key code.
+        flags() & RIGHT_SHIFT != 0 || unsafe { CGEventSourceKeyState(COMBINED, RIGHT_SHIFT_KEYCODE) }
+    }
+
+    pub fn other_modifiers() -> bool {
+        flags() & (CONTROL | ALTERNATE | COMMAND | LEFT_SHIFT) != 0
+    }
 
     pub fn held(c: &super::Chord) -> bool {
         // SAFETY: a pure query of the current modifier state; no pointers involved.
@@ -135,11 +185,27 @@ mod platform {
             && (!c.super_key || down(0x5B) || down(0x5C))
             && super::vk(&c.key).is_none_or(down)
     }
+
+    pub fn right_shift() -> bool {
+        down(0xA1)
+    }
+
+    pub fn other_modifiers() -> bool {
+        down(0xA0) || down(0x11) || down(0x12) || down(0x5B) || down(0x5C)
+    }
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
 mod platform {
     pub fn held(_: &super::Chord) -> bool {
+        false
+    }
+
+    pub fn right_shift() -> bool {
+        false
+    }
+
+    pub fn other_modifiers() -> bool {
         false
     }
 }
@@ -156,6 +222,17 @@ mod tests {
         let c = Chord::parse("Cmd+Shift+K");
         assert!(c.super_key && c.shift);
         assert_eq!(c.key, "k");
+    }
+
+    #[test]
+    fn right_shift_is_a_solo_key() {
+        for name in ["rightshift", "Right Shift", "shift_r"] {
+            let c = Chord::parse(name);
+            assert!(c.solo() && c.key.is_empty(), "{name}");
+        }
+        assert!(!Chord::parse("shift+k").solo());
+        assert!(!Chord::parse("alt+space").solo());
+        assert_eq!(Chord::parse(RIGHT_SHIFT).trackable(), cfg!(any(target_os = "macos", windows)));
     }
 
     #[test]
