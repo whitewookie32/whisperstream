@@ -1,16 +1,17 @@
 <div align="center">
   <img src="assets/icons/whisperstream.png" width="128" height="128" alt="Whisperstream icon" />
   <h1>Whisperstream (Rust)</h1>
-  <p>Dictation into any app with Fish Audio or any OpenAI-compatible speech service.<br/>Written entirely in Rust. The settings window and the installer use <a href="https://github.com/anomalyco/rune">Rune</a>.</p>
+  <p>Dictation into any app with local speech models, Fish Audio, or any OpenAI-compatible speech service.<br/>Written entirely in Rust. The settings window and the installer use <a href="https://github.com/anomalyco/rune">Rune</a>.</p>
 </div>
 
 This is a Rust rebuild of [Whisperstream](https://github.com/lanreal-io/whisperstream). Hold a shortcut, speak,
-and the text is pasted where your cursor is. Speech is sent to the service you choose with your own key.
+and the text is pasted where your cursor is. Process speech locally or use a speech service with your own key.
 
 ## Highlights
 
 - **One small native program:** no Python, no web view and no bundled runtime. It sits in the menu bar (macOS) or the system tray (Windows).
 - **Fish Audio:** real-time streaming transcription, file transcription and text-to-speech.
+- **Local speech recognition:** download Parakeet, Qwen3 ASR, or Cohere Transcribe models from Settings. Model downloads resume after interruption and verify checksums.
 - **Any OpenAI-compatible service:** point it at any `/v1/audio/transcriptions` endpoint, including OpenAI, Groq or a local server.
 - **Accessible settings window:** full keyboard navigation and screen-reader labels (VoiceOver, Narrator) through AccessKit, plus live status announcements.
 - **Keys stay in the system store:** the macOS Keychain or Windows Credential Manager. They are never written to the settings file.
@@ -20,11 +21,13 @@ and the text is pasted where your cursor is. Speech is sent to the service you c
 
 Download from the [Releases](../../releases) page.
 
-| Platform | File |
+The 0.3.0 test release includes Apple silicon Mac downloads only, named with `macOS-arm64` or `macos-arm64`. Intel Mac and Windows downloads remain on 0.2.0 and do not include local models or the new shortcut behavior.
+
+| Platform | Download |
 |---|---|
-| macOS 11+ (Apple silicon and Intel) | `Whisperstream-<version>-macOS.dmg`: open it and run **Whisperstream Setup** |
-| Windows 10/11 (64-bit) | `Whisperstream-Setup-<version>-windows-x64.exe` |
-| Command line only | `whisperstream-<version>-macos-universal.zip` / `whisperstream-<version>-windows-x64.zip` |
+| macOS 11+ on Apple silicon | `Whisperstream-0.3.0-macOS-arm64.dmg`: open it and run **Whisperstream Setup** |
+| Apple silicon command line | `whisperstream-0.3.0-macos-arm64.zip` |
+| Intel Mac or Windows 10/11 | [0.2.0 downloads](https://github.com/whitewookie32/whisperstream/releases/tag/whisperstream-v0.2.0) |
 
 Test builds are not notarised or code-signed with a paid certificate:
 
@@ -36,11 +39,13 @@ macOS installs to `/Applications` (or `~/Applications`). Windows installs per us
 ## Using it
 
 1. Open **Settings** from the menu-bar or tray icon. It also opens automatically on first launch.
-2. Under **Keys**, add a Fish Audio key and/or a key for your OpenAI-compatible service.
-3. Under **Transcription**, pick the service: Fish real-time (default), Fish file, or OpenAI-style.
-4. Hold **Option+Space** (macOS) or **Ctrl+Alt+Space** (Windows) and speak. Release to paste. You can change the shortcut and switch to "Press to toggle" under **General**.
+2. Under **Transcription**, select **Local** and download the model marked **Selected**, or choose Fish live, Fish, or OpenAI-style.
+3. For an online speech service, add its key under **Keys**. Local recognition requires no speech-service key.
+4. Save your settings. Hold **Right Shift** and speak, then release to paste. Existing saved shortcuts are preserved, including the previous default. Select **Right Shift** under **General** to switch. You can change the shortcut and switch to "Press to toggle" under **General**.
 
-For example, with the term list set to `Acme, PTFE`, "send the PTFE quote to Acme" is spelled correctly.
+In Hold mode, a short Right Shift tap can still start transcription, although text delivery is suppressed for short taps. See [release notes](RELEASE_NOTES.md) for validation and platform limits.
+
+For online speech services, with the term list set to `Acme, PTFE`, "send the PTFE quote to Acme" is spelled correctly.
 
 ## Command line
 
@@ -51,6 +56,7 @@ whisperstream dictate                # dictate once, press Enter to stop
 whisperstream transcribe memo.wav    # transcribe a WAV file
 whisperstream speak "Hello"          # speak with Fish Audio
 whisperstream config path            # show where the settings file is
+whisperstream models list            # show local model availability
 whisperstream --help
 ```
 
