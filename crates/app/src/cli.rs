@@ -165,6 +165,7 @@ async fn run_async(cmd: Cmd, mut cfg: Config) -> Result<()> {
             } else {
                 stt::transcribe(&cfg, &pcm).await?
             };
+            let text = whisperstream_core::cleanup::apply(&cfg.cleanup, text).await;
             println!("{text}");
         }
         Cmd::Dictate { seconds, paste: do_paste, copy } => {
@@ -195,6 +196,7 @@ async fn run_async(cmd: Cmd, mut cfg: Config) -> Result<()> {
             .await?;
             stopper.abort();
             eprint!("\r\x1b[2K");
+            let text = whisperstream_core::cleanup::apply(&cfg.cleanup, text).await;
             println!("{text}");
             if do_paste && !text.is_empty() {
                 paste::paste(&text, cfg.dictation.restore_clipboard)?;

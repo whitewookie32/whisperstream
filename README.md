@@ -89,3 +89,24 @@ Keep `--locked` builds. `Cargo.lock` pins the `windows` crate versions that Rune
 ## Licence
 
 GPL-3.0, as with the original project. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+### Clean up dictated text
+
+In **Transcription → Transcript cleanup**, choose **Codex** or **S1-mini**.
+Cleanup defaults to Off. It runs after recognition for dictation and WAV files.
+If the provider fails or takes more than 45 seconds, Whisperstream delivers the
+original transcription.
+
+**Codex** uses the Codex CLI and sends the final transcript to OpenAI.
+Run `codex login` and select ChatGPT sign-in. For a particular Codex model,
+set `model` in the config file's `[cleanup]` section.
+
+**S1-mini** processes English on your computer. With llama.cpp installed,
+run this in a terminal while using Whisperstream. The first run downloads
+Superwhisper's quantized model.
+
+```sh
+llama-server -hf superwhisper/s1-mini-GGUF:Q4_K_M --alias s1-mini --host 127.0.0.1 --port 18471 --jinja --chat-template-kwargs '{"enable_thinking":false}'
+```
+
+See the [S1-mini model card and license](https://huggingface.co/superwhisper/s1-mini-GGUF).

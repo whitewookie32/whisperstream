@@ -9,12 +9,13 @@ description = "Whisperstream's engine: microphone capture, speech-to-text (Fish 
 [features]
 default = ["engine"]
 # Audio, speech services and pasting. The installer builds without it.
-engine = ["dep:serde_json", "dep:serde_bytes", "dep:rmp-serde", "dep:tokio", "dep:futures-util", "dep:reqwest",
+engine = ["dep:tempfile", "tokio/process", "dep:serde_json", "dep:serde_bytes", "dep:rmp-serde", "dep:tokio", "dep:futures-util", "dep:reqwest",
           "dep:tokio-tungstenite", "dep:hound", "dep:cpal", "dep:rodio", "dep:arboard", "dep:enigo", "dep:sha2"]
 # Speech recognition on this computer (sherpa-onnx, linked statically from its prebuilt libraries).
 local = ["engine", "dep:sherpa-onnx"]
 
 [dependencies]
+tempfile = { version = "3", optional = true }
 anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }

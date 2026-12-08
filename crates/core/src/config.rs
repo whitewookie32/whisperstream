@@ -25,12 +25,30 @@ pub enum SttProvider {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    pub cleanup: CleanupConfig,
     pub stt: SttConfig,
     pub tts: TtsConfig,
     pub fish: FishConfig,
     pub openai: OpenAiConfig,
     pub local: LocalConfig,
     pub dictation: DictationConfig,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CleanupConfig {
+    pub provider: CleanupProvider,
+    /// Optional Codex model override.
+    pub model: String,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CleanupProvider {
+    #[default]
+    Off,
+    Codex,
+    S1Mini,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

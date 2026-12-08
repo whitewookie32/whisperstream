@@ -69,6 +69,7 @@ pub enum Notice {
 /// The settings as edited in the window, saved with Save.
 pub struct Form {
     pub provider: SttProvider,
+    pub cleanup: whisperstream_core::config::CleanupProvider,
     pub mode: HotkeyMode,
     pub paste: bool,
     pub restore: bool,
@@ -91,6 +92,7 @@ impl Form {
     fn from(cfg: &Config) -> Form {
         Form {
             provider: cfg.stt.provider,
+            cleanup: cfg.cleanup.provider,
             mode: cfg.dictation.hotkey_mode,
             paste: cfg.dictation.paste,
             restore: cfg.dictation.restore_clipboard,
@@ -114,6 +116,7 @@ impl Form {
         let mut c = cfg.clone();
         let text = |e: &TextEdit| e.text.trim().to_string();
         c.stt.provider = self.provider;
+        c.cleanup.provider = self.cleanup;
         c.dictation.hotkey_mode = self.mode;
         c.dictation.paste = self.paste;
         c.dictation.restore_clipboard = self.restore;

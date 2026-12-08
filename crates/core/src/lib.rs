@@ -11,6 +11,8 @@ pub mod keys;
 #[cfg(feature = "engine")]
 pub mod audio;
 #[cfg(feature = "engine")]
+pub mod cleanup;
+#[cfg(feature = "engine")]
 pub mod dictation;
 #[cfg(feature = "engine")]
 pub mod models;

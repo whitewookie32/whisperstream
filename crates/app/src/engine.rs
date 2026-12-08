@@ -392,6 +392,7 @@ async fn deliver(cfg: &Config, result: anyhow::Result<String>, ui: &Ui) {
         Ok(text) => text.trim().to_string(),
         Err(e) => return ui.error(format!("Dictation failed: {e:#}"), true),
     };
+    let text = whisperstream_core::cleanup::apply(&cfg.cleanup, text).await;
     if text.is_empty() {
         let generation = ui.set(Phase::Done("No speech heard".into()), show);
         ui.hide_later(generation, Duration::from_millis(1500));

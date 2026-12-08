@@ -5,7 +5,7 @@
 use rune::{Color, Cx, El, ScrollSpec, TextStyle, Tx, col, el, icon, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl, ShortcutRecorder, Switch, TextInput};
 use rune_theme_opencode::icons as oc;
-use whisperstream_core::config::{HotkeyMode, SttProvider};
+use whisperstream_core::config::{CleanupProvider, HotkeyMode, SttProvider};
 use whisperstream_core::keys::Service;
 use whisperstream_core::models::{self, Model};
 use whisperstream_core::stt::LOCAL_AVAILABLE;
@@ -243,6 +243,13 @@ fn transcription(s: &App, k: &Kit, hair: f32) -> El {
         .on_pick(|s: &mut App, i: usize, _tx: &mut Tx| s.form.provider = providers()[i].0)
         .build(k)
         .key("provider");
+    let choices = [CleanupProvider::Off, CleanupProvider::Codex, CleanupProvider::S1Mini];
+    let cleanup = SegmentedControl::new(&["Off", "Codex", "S1-mini"], choices.iter().position(|p| *p == f.cleanup))
+        .label("Transcript cleanup")
+        .width(Some(CONTROL_W))
+        .on_pick(move |s: &mut App, i: usize, _tx: &mut Tx| s.form.cleanup = choices[i])
+        .build(k)
+        .key("cleanup");
     let provider_help = match f.provider {
         SttProvider::FishRealtime => "Fish Audio, streamed while you speak: words show up live and text is ready the moment you stop.",
         SttProvider::Fish => "Fish Audio, sent in one piece after you stop.",
@@ -252,6 +259,7 @@ fn transcription(s: &App, k: &Kit, hair: f32) -> El {
     };
     let mut rows = vec![
         setting(k, "provider", "Service", provider_help, provider),
+        setting(k, "cleanup", "Transcript cleanup", "Codex sends the transcript through your ChatGPT sign-in. S1-mini cleans English locally and requires a running llama-server.", cleanup),
         setting(
             k,
             "language",
