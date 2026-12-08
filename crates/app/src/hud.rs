@@ -3,7 +3,7 @@
 //! pasted. Screen readers hear it as a status line.
 
 use rune::tok::type_;
-use rune::{Cx, El, LiveRegion, el, oklch, row, text};
+use rune::{Cx, El, LiveRegion, el, oklch, oklcha, row, text};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Phase {
@@ -82,8 +82,8 @@ pub fn view(h: &Hud, _: &mut Cx<Hud>) -> El {
         .gap(10.0)
         .center_y()
         .radius(20.0)
-        .fill(oklch(0.19, 0.0, 0.0))
-        .border(1.0, oklch(0.32, 0.0, 0.0))
+        .gradient(oklcha(0.30, 0.035, 250.0, 0.96), oklcha(0.18, 0.025, 250.0, 0.96))
+        .border_gradient(1.0, oklcha(0.88, 0.025, 250.0, 0.46), oklcha(0.67, 0.025, 250.0, 0.25))
         .child(el().key("dot").size(10.0, 10.0).radius(5.0).fill(dot))
         .child(text(headline).key("headline").font(type_::LABEL).color(fg));
     if !detail.is_empty() {
