@@ -1,10 +1,10 @@
 //! Microphone capture, WAV encode/decode and PCM playback.
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::io::Cursor;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::mpsc;
 
 /// Mono 16-bit PCM audio.
@@ -46,18 +46,24 @@ impl Pcm {
             hound::SampleFormat::Float => r.samples::<f32>().collect::<Result<_, _>>()?,
             hound::SampleFormat::Int => {
                 let scale = (1i64 << (spec.bits_per_sample - 1)) as f32;
-                r.samples::<i32>().map(|s| s.map(|v| v as f32 / scale)).collect::<Result<_, _>>()?
+                r.samples::<i32>()
+                    .map(|s| s.map(|v| v as f32 / scale))
+                    .collect::<Result<_, _>>()?
             }
         };
         let samples = raw
             .chunks(ch)
             .map(|frame| f32_to_i16(frame.iter().sum::<f32>() / frame.len() as f32))
             .collect();
-        Ok(Self { samples, sample_rate: spec.sample_rate })
+        Ok(Self {
+            samples,
+            sample_rate: spec.sample_rate,
+        })
     }
 
     pub fn from_wav_file(path: &std::path::Path) -> Result<Self> {
-        let bytes = std::fs::read(path).with_context(|| format!("Cannot read {}", path.display()))?;
+        let bytes =
+            std::fs::read(path).with_context(|| format!("Cannot read {}", path.display()))?;
         Self::from_wav_bytes(&bytes)
     }
 }
@@ -105,8 +111,17 @@ impl Recorder {
                 }
             }
         });
-        let sample_rate = ready_rx.recv().map_err(|_| anyhow!("Microphone thread ended"))??;
-        Ok((Self { stop, thread: Some(thread), sample_rate }, rx))
+        let sample_rate = ready_rx
+            .recv()
+            .map_err(|_| anyhow!("Microphone thread ended"))??;
+        Ok((
+            Self {
+                stop,
+                thread: Some(thread),
+                sample_rate,
+            },
+            rx,
+        ))
     }
 
     pub fn stop(&mut self) {
@@ -185,19 +200,32 @@ pub struct Player {
 
 impl Player {
     pub fn new(sample_rate: u32) -> Result<Self> {
-        let (stream, handle) = rodio::OutputStream::try_default().context("No audio output device")?;
+        let (stream, handle) =
+            rodio::OutputStream::try_default().context("No audio output device")?;
         let sink = rodio::Sink::try_new(&handle)?;
-        Ok(Self { _stream: stream, sink, sample_rate })
+        Ok(Self {
+            _stream: stream,
+            sink,
+            sample_rate,
+        })
     }
 
     pub fn push(&self, samples: Vec<i16>) {
         if !samples.is_empty() {
-            self.sink.append(rodio::buffer::SamplesBuffer::new(1, self.sample_rate, samples));
+            self.sink.append(rodio::buffer::SamplesBuffer::new(
+                1,
+                self.sample_rate,
+                samples,
+            ));
         }
     }
 
     pub fn wait(&self) {
         self.sink.sleep_until_end();
+    }
+
+    pub fn stop(&self) {
+        self.sink.stop();
     }
 }
 
@@ -207,7 +235,10 @@ mod tests {
 
     #[test]
     fn wav_round_trip_and_downmix() {
-        let pcm = Pcm { samples: vec![0, 1000, -1000, i16::MAX], sample_rate: 16_000 };
+        let pcm = Pcm {
+            samples: vec![0, 1000, -1000, i16::MAX],
+            sample_rate: 16_000,
+        };
         let back = Pcm::from_wav_bytes(&pcm.to_wav().unwrap()).unwrap();
         assert_eq!(back.sample_rate, 16_000);
         assert_eq!(back.samples.len(), 4);

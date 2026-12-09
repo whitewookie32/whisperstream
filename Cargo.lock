@@ -5867,7 +5867,7 @@ dependencies = [
 
 [[package]]
 name = "whisperstream"
-version = "0.3.2"
+version = "0.3.3-voice.1"
 dependencies = [
  "anyhow",
  "arboard",
@@ -5877,6 +5877,7 @@ dependencies = [
  "rune",
  "rune-kit",
  "rune-theme-opencode",
+ "serde_json",
  "tokio",
  "whisperstream-core",
  "windows-sys 0.60.2",
@@ -5884,7 +5885,7 @@ dependencies = [
 
 [[package]]
 name = "whisperstream-core"
-version = "0.3.2"
+version = "0.3.3-voice.1"
 dependencies = [
  "anyhow",
  "arboard",
@@ -5914,7 +5915,7 @@ dependencies = [
 
 [[package]]
 name = "whisperstream-setup"
-version = "0.3.2"
+version = "0.3.3-voice.1"
 dependencies = [
  "anyhow",
  "embed-resource",
@@ -6619,7 +6620,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.3.2"
+version = "0.3.3-voice.1"
 dependencies = [
  "anyhow",
  "png 0.17.16",

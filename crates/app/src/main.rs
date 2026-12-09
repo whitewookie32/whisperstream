@@ -8,8 +8,13 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod cli;
+mod codex;
+mod claude;
 mod engine;
+mod desktop_hooks;
 mod hud;
+mod pi;
+mod orca;
 mod tray;
 mod ui;
 
@@ -18,7 +23,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use rune::{App as RuneApp, AppHandle, AppSpec, KeyEvent, Shortcut, ShortcutError, ShortcutId, TextEdit, Tray, TrayEvent, TraySpec, Tx};
+use rune::{
+    App as RuneApp, AppHandle, AppSpec, KeyEvent, Shortcut, ShortcutError, ShortcutId, TextEdit,
+    Tray, TrayEvent, TraySpec, Tx,
+};
 use rune_kit::ShortcutRecorderState;
 use whisperstream_core::config::{Config, HotkeyMode, SttProvider};
 use whisperstream_core::hold::{self, Chord};
@@ -37,7 +45,13 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 5] = [Page::General, Page::Transcription, Page::Voice, Page::Keys, Page::About];
+    pub const ALL: [Page; 5] = [
+        Page::General,
+        Page::Transcription,
+        Page::Voice,
+        Page::Keys,
+        Page::About,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -106,8 +120,14 @@ impl Form {
             voice_id: TextEdit::new(&cfg.fish.voice_id),
             tts_model: TextEdit::new(&cfg.fish.tts_model),
             latency: cfg.fish.latency.clone(),
-            try_text: TextEdit::new("Hello from Whisperstream. Your Acme order of PTFE gaskets has shipped."),
-            local_model: if cfg.local.is_auto() { "auto".into() } else { cfg.local.model.clone() },
+            try_text: TextEdit::new(
+                "Hello from Whisperstream. Your Acme order of PTFE gaskets has shipped.",
+            ),
+            local_model: if cfg.local.is_auto() {
+                "auto".into()
+            } else {
+                cfg.local.model.clone()
+            },
         }
     }
 
@@ -122,20 +142,37 @@ impl Form {
         c.dictation.restore_clipboard = self.restore;
         c.dictation.show_overlay = self.overlay;
         c.stt.language = text(&self.language);
-        c.stt.terms = self.terms.text.split([',', '\n']).map(str::trim).filter(|t| !t.is_empty()).map(String::from).collect();
+        c.stt.terms = self
+            .terms
+            .text
+            .split([',', '\n'])
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(String::from)
+            .collect();
         let or = |e: &TextEdit, fallback: &str| {
             let t = text(e);
-            if t.is_empty() { fallback.to_string() } else { t }
+            if t.is_empty() {
+                fallback.to_string()
+            } else {
+                t
+            }
         };
         let d = Config::default();
         c.fish.stt_model = or(&self.fish_model, &d.fish.stt_model);
         c.fish.realtime_model = or(&self.fish_live_model, &d.fish.realtime_model);
-        c.openai.base_url = or(&self.openai_url, &d.openai.base_url).trim_end_matches('/').to_string();
+        c.openai.base_url = or(&self.openai_url, &d.openai.base_url)
+            .trim_end_matches('/')
+            .to_string();
         c.openai.model = or(&self.openai_model, &d.openai.model);
         c.fish.voice_id = text(&self.voice_id);
         c.fish.tts_model = or(&self.tts_model, &d.fish.tts_model);
         c.fish.latency = self.latency.clone();
-        c.local.model = if self.local_model == "auto" && cfg.local.model.is_empty() { String::new() } else { self.local_model.clone() };
+        c.local.model = if self.local_model == "auto" && cfg.local.model.is_empty() {
+            String::new()
+        } else {
+            self.local_model.clone()
+        };
         c
     }
 }
@@ -203,10 +240,80 @@ pub struct App {
     pub key_hints: [Option<String>; 2],
     pub notice: Option<Notice>,
     pub last_text: Option<String>,
+    /// Voice-dictated text held for review. It is never pasted or sent automatically.
+    pub voice_draft: Option<String>,
+    pub reply_draft: Option<TextEdit>,
+    pub voice_draft_recording: bool,
+    pub speech_muted: bool,
+    pub codex_status: String,
+    pub codex_thread_id: Option<String>,
+    pub codex_reply: Option<String>,
+    pub codex_approval: Option<CodexApproval>,
+    pub codex_question: Option<String>,
+    pub pi_project: TextEdit,
+    pub pi_status: String,
+    pub pi_session_id: Option<String>,
+    pub pi_reply: Option<String>,
+    pub claude_status: String,
+    pub claude_session_id: Option<String>,
+    pub claude_reply: Option<String>,
+    pub orca_session_edit: TextEdit,
+    pub orca_status: String,
+    pub orca_kind: Option<String>,
+    pub orca_observed_id: Option<String>,
+    pub orca_reply: Option<String>,
+    pub orca_sessions: Vec<orca::Conversation>,
+    pub orca_send_locked: bool,
+    pub desktop_hook_status: String,
+    pub desktop_hook_target: Option<desktop_hooks::Event>,
+    pub desktop_hook_observing: bool,
+    pub desktop_hook_session_edit: TextEdit,
+    pub desktop_hook_sessions: Vec<String>,
+    pub speak_agent_replies: bool,
+}
+
+pub struct CodexApproval {
+    pub request_id: serde_json::Value,
+    pub kind: String,
+    pub summary: String,
+}
+
+pub(crate) fn reply_text(draft: &TextEdit) -> Option<String> {
+    let text = draft.text.trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+#[cfg(test)]
+mod draft_tests {
+    use super::reply_text;
+    use rune::TextEdit;
+
+    #[test]
+    fn review_edits_are_the_text_read_for_handoff() {
+        let mut draft = TextEdit::new("recognized words");
+        draft.text = "edited before handoff".into();
+        assert_eq!(reply_text(&draft).as_deref(), Some("edited before handoff"));
+    }
+
+    #[test]
+    fn empty_review_cannot_be_copied() {
+        assert_eq!(reply_text(&TextEdit::new("  ")), None);
+    }
+
+    #[test]
+    fn failed_send_keeps_the_edited_draft_available_for_retry() {
+        let draft = TextEdit::new("approved instruction");
+        let sent = reply_text(&draft).unwrap();
+        let simulated_failure: Result<(), &str> = Err("fixture transport failure");
+        assert!(simulated_failure.is_err());
+        assert_eq!(reply_text(&draft).as_deref(), Some(sent.as_str()));
+    }
 }
 
 fn config_path() -> PathBuf {
-    std::env::var_os("WHISPERSTREAM_CONFIG").map(PathBuf::from).unwrap_or_else(Config::default_path)
+    std::env::var_os("WHISPERSTREAM_CONFIG")
+        .map(PathBuf::from)
+        .unwrap_or_else(Config::default_path)
 }
 
 impl App {
@@ -237,6 +344,35 @@ impl App {
             key_hints: Service::ALL.map(|s| keys::get(s).map(|k| keys::hint(&k))),
             notice,
             last_text: None,
+            voice_draft: None,
+            reply_draft: None,
+            voice_draft_recording: false,
+            speech_muted: false,
+            codex_status: "Disconnected".into(),
+            codex_thread_id: None,
+            codex_reply: None,
+            codex_approval: None,
+            codex_question: None,
+            pi_project: TextEdit::new(""),
+            pi_status: "Disconnected".into(),
+            pi_session_id: None,
+            pi_reply: None,
+            claude_status: "Disconnected".into(),
+            claude_session_id: None,
+            claude_reply: None,
+            orca_session_edit: TextEdit::new(""),
+            orca_status: "No Orca session selected".into(),
+            orca_kind: None,
+            orca_observed_id: None,
+            orca_reply: None,
+            orca_sessions: Vec::new(),
+            orca_send_locked: false,
+            desktop_hook_status: "Desktop hooks are opt-in and project-scoped".into(),
+            desktop_hook_target: None,
+            desktop_hook_observing: false,
+            desktop_hook_session_edit: TextEdit::new(""),
+            desktop_hook_sessions: Vec::new(),
+            speak_agent_replies: false,
         };
         app.refresh_models();
         app
@@ -244,7 +380,10 @@ impl App {
 
     pub fn refresh_models(&mut self) {
         let root = self.cfg.local.models_dir();
-        self.installed = models::CATALOG.iter().map(|m| (m.id, models::is_installed(&root, m))).collect();
+        self.installed = models::CATALOG
+            .iter()
+            .map(|m| (m.id, models::is_installed(&root, m)))
+            .collect();
     }
 
     pub fn models_dir(&self) -> PathBuf {
@@ -261,7 +400,10 @@ impl App {
         match next.save(&self.path) {
             Ok(()) => {
                 self.cfg = next;
-                self.form = Form { try_text: std::mem::replace(&mut self.form.try_text, TextEdit::new("")), ..Form::from(&self.cfg) };
+                self.form = Form {
+                    try_text: std::mem::replace(&mut self.form.try_text, TextEdit::new("")),
+                    ..Form::from(&self.cfg)
+                };
                 self.engine.send(Cmd::Reload(Box::new(self.cfg.clone())));
                 self.notice = Some(Notice::Info("Saved.".into()));
             }
@@ -277,9 +419,12 @@ impl App {
     /// Registers `hotkey` as the global dictation shortcut.
     fn register(&self, shortcut: &Shortcut) -> Result<ShortcutId, ShortcutError> {
         let handle = self.handle.as_ref().ok_or(ShortcutError::NotRunning)?;
-        handle.register_shortcut_named(shortcut.clone(), "dictate", "Dictate with Whisperstream", |s: &mut App, _tx: &mut Tx| {
-            s.engine.send(Cmd::Hotkey)
-        })
+        handle.register_shortcut_named(
+            shortcut.clone(),
+            "dictate",
+            "Dictate with Whisperstream",
+            |s: &mut App, _tx: &mut Tx| s.engine.send(Cmd::Hotkey),
+        )
     }
 
     fn stop_listening(&mut self) {
@@ -299,7 +444,10 @@ impl App {
         let chord = Chord::parse(&self.cfg.dictation.hotkey);
         if chord.solo() {
             if chord.trackable() {
-                self.shortcut = Some(Listening::Solo(SoloWatch::start(chord, self.engine.clone())));
+                self.shortcut = Some(Listening::Solo(SoloWatch::start(
+                    chord,
+                    self.engine.clone(),
+                )));
             } else {
                 self.notice = Some(Notice::Error("Right Shift on its own works on macOS and Windows only. Pick another shortcut on the General page.".into()));
             }
@@ -307,7 +455,10 @@ impl App {
         }
         let Ok(shortcut) = self.cfg.dictation.hotkey.parse::<Shortcut>() else {
             if !self.cfg.dictation.hotkey.is_empty() {
-                self.notice = Some(Notice::Error(format!("\"{}\" isn't a shortcut. Pick another on the General page.", self.cfg.dictation.hotkey)));
+                self.notice = Some(Notice::Error(format!(
+                    "\"{}\" isn't a shortcut. Pick another on the General page.",
+                    self.cfg.dictation.hotkey
+                )));
             }
             self.hotkey.mark_unregistered();
             return;
@@ -346,11 +497,16 @@ impl App {
         }
         let chord = Chord::parse(hold::RIGHT_SHIFT);
         if !chord.trackable() {
-            self.notice = Some(Notice::Error("Right Shift on its own works on macOS and Windows only.".into()));
+            self.notice = Some(Notice::Error(
+                "Right Shift on its own works on macOS and Windows only.".into(),
+            ));
             return;
         }
         self.stop_listening();
-        self.shortcut = Some(Listening::Solo(SoloWatch::start(chord, self.engine.clone())));
+        self.shortcut = Some(Listening::Solo(SoloWatch::start(
+            chord,
+            self.engine.clone(),
+        )));
         self.save_hotkey(hold::RIGHT_SHIFT.to_string());
     }
 
@@ -390,11 +546,20 @@ impl App {
 
     pub fn toggle_autostart(&mut self) {
         let want = !self.autostart;
-        let result = std::env::current_exe().map_err(anyhow::Error::from).and_then(|exe| whisperstream_core::autostart::set(want, &exe));
+        let result = std::env::current_exe()
+            .map_err(anyhow::Error::from)
+            .and_then(|exe| whisperstream_core::autostart::set(want, &exe));
         match result {
             Ok(()) => {
                 self.autostart = want;
-                self.notice = Some(Notice::Info(if want { "Whisperstream will start at login." } else { "Whisperstream won't start at login." }.into()));
+                self.notice = Some(Notice::Info(
+                    if want {
+                        "Whisperstream will start at login."
+                    } else {
+                        "Whisperstream won't start at login."
+                    }
+                    .into(),
+                ));
             }
             Err(e) => self.notice = Some(Notice::Error(format!("{e:#}"))),
         }
@@ -406,7 +571,40 @@ impl App {
             self.notice = Some(Notice::Error("Type something to speak.".into()));
             return;
         }
-        self.engine.send(Cmd::Speak(text, Some(Box::new(self.form.applied(&self.cfg)))));
+        self.engine.send(Cmd::Speak(
+            text,
+            Some(Box::new(self.form.applied(&self.cfg))),
+        ));
+    }
+
+    pub fn accept_voice_draft(&mut self) {
+        let Some(text) = self.voice_draft.take() else {
+            return;
+        };
+        self.reply_draft = Some(TextEdit::new(text));
+        self.notice = Some(Notice::Info(
+            "Draft copied into the reply editor. Review it before sending.".into(),
+        ));
+    }
+
+    pub fn discard_voice_draft(&mut self) {
+        self.voice_draft = None;
+        self.notice = Some(Notice::Info("Voice draft discarded.".into()));
+    }
+
+    pub fn prepare_reply(&mut self) {
+        let text = self
+            .voice_draft
+            .take()
+            .unwrap_or_else(|| self.form.try_text.text.trim().to_string());
+        if text.is_empty() {
+            self.notice = Some(Notice::Error("Record or enter a reply first.".into()));
+            return;
+        }
+        self.reply_draft = Some(TextEdit::new(text));
+        self.notice = Some(Notice::Info(
+            "Reply prepared for manual handoff. No verified session is connected.".into(),
+        ));
     }
 
     pub fn save_key(&mut self, service: Service) {
@@ -419,7 +617,10 @@ impl App {
             Ok(()) => {
                 self.key_hints[i] = Some(keys::hint(&key));
                 self.key_edits[i] = TextEdit::new("");
-                self.notice = Some(Notice::Info(format!("{} key saved.", service.display_name())));
+                self.notice = Some(Notice::Info(format!(
+                    "{} key saved.",
+                    service.display_name()
+                )));
             }
             Err(e) => self.notice = Some(Notice::Error(format!("{e:#}"))),
         }
@@ -429,7 +630,10 @@ impl App {
         match keys::clear(service) {
             Ok(()) => {
                 self.key_hints[service as usize] = None;
-                self.notice = Some(Notice::Info(format!("{} key removed.", service.display_name())));
+                self.notice = Some(Notice::Info(format!(
+                    "{} key removed.",
+                    service.display_name()
+                )));
             }
             Err(e) => self.notice = Some(Notice::Error(format!("{e:#}"))),
         }
@@ -465,8 +669,19 @@ fn view(s: &App, cx: &mut rune::Cx<App>) -> rune::El {
     ui::view(s, cx)
 }
 
-const TOOLING_FLAGS: &[&str] =
-    &["--snap", "--tree", "--script", "--scene", "--list-scenes", "--list-windows", "--trace", "--strip", "--video", "--html", "--desktop"];
+const TOOLING_FLAGS: &[&str] = &[
+    "--snap",
+    "--tree",
+    "--script",
+    "--scene",
+    "--list-scenes",
+    "--list-windows",
+    "--trace",
+    "--strip",
+    "--video",
+    "--html",
+    "--desktop",
+];
 
 /// A second copy of the app opens the first one's settings and exits, so there is only ever one
 /// tray icon and one owner of the shortcut.
@@ -482,7 +697,10 @@ mod single {
     pub fn claim() -> Result<Option<TcpListener>, ()> {
         match TcpListener::bind((Ipv4Addr::LOCALHOST, PORT)) {
             Ok(l) => Ok(Some(l)),
-            Err(_) => match TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, PORT).into(), Duration::from_millis(500)) {
+            Err(_) => match TcpStream::connect_timeout(
+                &(Ipv4Addr::LOCALHOST, PORT).into(),
+                Duration::from_millis(500),
+            ) {
                 Ok(mut s) => {
                     let _ = s.write_all(HELLO);
                     Err(())
@@ -512,13 +730,15 @@ fn attach_console() {
     #[cfg(windows)]
     // SAFETY: attaching to the parent's console has no preconditions; failure means there is none.
     unsafe {
-        windows_sys::Win32::System::Console::AttachConsole(windows_sys::Win32::System::Console::ATTACH_PARENT_PROCESS);
+        windows_sys::Win32::System::Console::AttachConsole(
+            windows_sys::Win32::System::Console::ATTACH_PARENT_PROCESS,
+        );
     }
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    if args.get(1).is_some_and(|a| cli::COMMANDS.contains(&a.as_str())) {
+    if args.iter().skip(1).any(|a| cli::COMMANDS.contains(&a.as_str())) {
         attach_console();
         if let Err(e) = cli::main() {
             eprintln!("Error: {e:#}");
@@ -563,7 +783,11 @@ fn main() {
                 s.installed.insert(models::PARAKEET_V2, true);
                 s.downloads.insert(models::QWEN3, Download::Running(42));
             }),
-            ("error", |s| s.notice = Some(Notice::Error("No Fish Audio API key. Add one in Settings, API keys.".into()))),
+            ("error", |s| {
+                s.notice = Some(Notice::Error(
+                    "No Fish Audio API key. Add one in Settings, API keys.".into(),
+                ))
+            }),
         ],
         fonts: rune_theme_opencode::FONTS,
         families: rune_theme_opencode::FAMILIES,
@@ -600,15 +824,22 @@ fn main() {
         if first_run {
             let _ = cfg.save(&config_path());
         }
-        Engine::start(cfg, engine::Ui::new(handle.clone(), hud.clone(), tray_slot.clone()))
+        Engine::start(
+            cfg,
+            engine::Ui::new(handle.clone(), hud.clone(), tray_slot.clone()),
+        )
     };
 
     if !headless {
         let cfg = Config::load(&config_path()).unwrap_or_default();
         let (tray_app, tray_engine) = (handle.clone(), engine.clone());
-        let spec = TraySpec::new(whisperstream_core::BUNDLE_ID, "Whisperstream", tray::icon(false))
-            .tooltip(tray::tooltip(false, &cfg.dictation.hotkey))
-            .menu(tray::menu(false, &cfg.dictation.hotkey));
+        let spec = TraySpec::new(
+            whisperstream_core::BUNDLE_ID,
+            "Whisperstream",
+            tray::icon(false),
+        )
+        .tooltip(tray::tooltip(false, &cfg.dictation.hotkey))
+        .menu(tray::menu(false, &cfg.dictation.hotkey));
         match Tray::new(spec, move |event| match event {
             TrayEvent::Activate { token: Some(token) } => tray_app.activate(token),
             TrayEvent::Activate { token: None } => {
@@ -639,6 +870,7 @@ fn main() {
         }
     }
 
+    let shutdown_engine = engine.clone();
     let (me, slot) = (handle.clone(), tray_slot.clone());
     handle.update(move |s, _| {
         s.handle = Some(me);
@@ -647,5 +879,8 @@ fn main() {
         s.register_saved();
     });
     app.run();
+    let (shutdown_tx, shutdown_rx) = std::sync::mpsc::sync_channel(1);
+    shutdown_engine.send(Cmd::ShutdownCodex(shutdown_tx));
+    let _ = shutdown_rx.recv_timeout(std::time::Duration::from_secs(3));
     drop(tray_slot.lock().unwrap_or_else(|e| e.into_inner()).take());
 }

@@ -26,7 +26,12 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .key("window")
         .fill(k.c.bg_base)
         .child(sidebar(s, k))
-        .child(el().key("sidebar-edge").w(hair).h_full().fill(k.c.border_base))
+        .child(
+            el().key("sidebar-edge")
+                .w(hair)
+                .h_full()
+                .fill(k.c.border_base),
+        )
         .child(content(s, k, hair));
     rune_kit::root(base, Vec::new())
 }
@@ -45,14 +50,20 @@ fn sidebar(s: &App, k: &Kit) -> El {
     let c = &k.c;
     let w = SIDEBAR_W - 24.0;
     let selected_index = Page::ALL.iter().position(|p| *p == s.page).unwrap_or(0);
-    let mut nav = el().key("nav").role("tablist").label("Settings pages").w(w).h(Page::ALL.len() as f32 * NAV_PITCH).child(
-        el().key("nav-sel")
-            .absolute(0.0, selected_index as f32 * NAV_PITCH)
-            .size(w, NAV_H)
-            .radius(6.0)
-            .fill(c.layer_03)
-            .lead(rune::tok::motion::LEAD, rune::tok::motion::DEFAULT),
-    );
+    let mut nav = el()
+        .key("nav")
+        .role("tablist")
+        .label("Settings pages")
+        .w(w)
+        .h(Page::ALL.len() as f32 * NAV_PITCH)
+        .child(
+            el().key("nav-sel")
+                .absolute(0.0, selected_index as f32 * NAV_PITCH)
+                .size(w, NAV_H)
+                .radius(6.0)
+                .fill(c.layer_03)
+                .lead(rune::tok::motion::LEAD, rune::tok::motion::DEFAULT),
+        );
     for (i, page) in Page::ALL.into_iter().enumerate() {
         let selected = page == s.page;
         nav = nav.child(
@@ -67,10 +78,23 @@ fn sidebar(s: &App, k: &Kit) -> El {
                 .gap(8.0)
                 .center_y()
                 .radius(6.0)
-                .hover(if selected { Color::TRANSPARENT } else { c.hover })
+                .hover(if selected {
+                    Color::TRANSPARENT
+                } else {
+                    c.hover
+                })
                 .on_press(move |s: &mut App| s.page = page)
-                .child(icon(glyph(page), 16.0).key("icon").color(if selected { c.icon_base } else { c.icon_muted }))
-                .child(text(page.title()).key("label").font(k.ty.ui).color(if selected { c.text_base } else { c.text_muted })),
+                .child(icon(glyph(page), 16.0).key("icon").color(if selected {
+                    c.icon_base
+                } else {
+                    c.icon_muted
+                }))
+                .child(
+                    text(page.title())
+                        .key("label")
+                        .font(k.ty.ui)
+                        .color(if selected { c.text_base } else { c.text_muted }),
+                ),
         );
     }
     col()
@@ -82,17 +106,31 @@ fn sidebar(s: &App, k: &Kit) -> El {
         .pt(20.0)
         .pb(16.0)
         .gap(16.0)
-        .child(text("Whisperstream").key("app-name").role("heading").font(TITLE).color(c.text_base).px(8.0))
+        .child(
+            text("Whisperstream")
+                .key("app-name")
+                .role("heading")
+                .font(TITLE)
+                .color(c.text_base)
+                .px(8.0),
+        )
         .child(nav)
         .child(spacer())
         .child(
-            text(if s.paused { "Dictation paused".to_string() } else { format!("Dictate with {}", crate::tray::pretty_chord(&s.cfg.dictation.hotkey)) })
-                .key("sidebar-hint")
-                .font(k.ty.ui)
-                .color(c.text_muted)
-                .px(8.0)
-                .w(w)
-                .wrap(),
+            text(if s.paused {
+                "Dictation paused".to_string()
+            } else {
+                format!(
+                    "Dictate with {}",
+                    crate::tray::pretty_chord(&s.cfg.dictation.hotkey)
+                )
+            })
+            .key("sidebar-hint")
+            .font(k.ty.ui)
+            .color(c.text_muted)
+            .px(8.0)
+            .w(w)
+            .wrap(),
         )
 }
 
@@ -111,11 +149,27 @@ fn content(s: &App, k: &Kit, hair: f32) -> El {
         .min_h(0.0)
         .fill(k.c.bg_base)
         .child(
-            col().key("scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(
-                page.key(format!("body-{}", s.page.id())).w_full().px(36.0).pt(28.0).pb(24.0).gap(18.0),
-            ),
+            col()
+                .key("scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(
+                    page.key(format!("body-{}", s.page.id()))
+                        .w_full()
+                        .px(36.0)
+                        .pt(28.0)
+                        .pb(24.0)
+                        .gap(18.0),
+                ),
         )
-        .child(el().key("footer-edge").h(hair).w_full().fill(k.c.border_base))
+        .child(
+            el().key("footer-edge")
+                .h(hair)
+                .w_full()
+                .fill(k.c.border_base),
+        )
         .child(footer(s, k))
 }
 
@@ -123,8 +177,20 @@ fn header(k: &Kit, title: &str, desc: &str) -> El {
     col()
         .key("header")
         .gap(2.0)
-        .child(text(title).key("title").role("heading").font(TITLE).color(k.c.text_base))
-        .child(text(desc).key("desc").font(k.ty.ui).color(k.c.text_muted).wrap())
+        .child(
+            text(title)
+                .key("title")
+                .role("heading")
+                .font(TITLE)
+                .color(k.c.text_base),
+        )
+        .child(
+            text(desc)
+                .key("desc")
+                .font(k.ty.ui)
+                .color(k.c.text_muted)
+                .wrap(),
+        )
 }
 
 fn card(k: &Kit, hair: f32, key: &str, rows: Vec<El>) -> El {
@@ -133,25 +199,67 @@ fn card(k: &Kit, hair: f32, key: &str, rows: Vec<El>) -> El {
     for (i, r) in rows.into_iter().enumerate() {
         inner = inner.child(r);
         if i + 1 < n {
-            inner = inner.child(el().key(format!("sep{i}")).h(hair).w_full().fill(k.c.border_base));
+            inner = inner.child(
+                el().key(format!("sep{i}"))
+                    .h(hair)
+                    .w_full()
+                    .fill(k.c.border_base),
+            );
         }
     }
-    col().key(key.to_string()).w_full().radius(8.0).fill(k.c.layer_01).border(0.5, k.c.border_muted).px(16.0).child(inner)
+    col()
+        .key(key.to_string())
+        .w_full()
+        .radius(8.0)
+        .fill(k.c.layer_01)
+        .border(0.5, k.c.border_muted)
+        .px(16.0)
+        .child(inner)
 }
 
 fn setting(k: &Kit, id: &str, title: &str, help: &str, control: El) -> El {
-    let mut copy = col().key("copy").grow(1.0).shrink().gap(1.0).child(text(title).key("title").font(k.ty.ui_medium).color(k.c.text_base));
+    let mut copy = col().key("copy").grow(1.0).shrink().gap(1.0).child(
+        text(title)
+            .key("title")
+            .font(k.ty.ui_medium)
+            .color(k.c.text_base),
+    );
     if !help.is_empty() {
-        copy = copy.child(text(help).key("desc").font(k.ty.ui).color(k.c.text_muted).wrap());
+        copy = copy.child(
+            text(help)
+                .key("desc")
+                .font(k.ty.ui)
+                .color(k.c.text_muted)
+                .wrap(),
+        );
     }
-    row().key(format!("row-{id}")).w_full().py(12.0).gap(16.0).center_y().child(copy).child(control)
+    row()
+        .key(format!("row-{id}"))
+        .w_full()
+        .py(12.0)
+        .gap(16.0)
+        .center_y()
+        .child(copy)
+        .child(control)
 }
 
 fn switch(k: &Kit, id: &'static str, label: &str, on: bool, flip: fn(&mut App)) -> El {
-    Switch::new(on).label(label).hide_label().on_toggle(flip).build(k).key(id)
+    Switch::new(on)
+        .label(label)
+        .hide_label()
+        .on_toggle(flip)
+        .build(k)
+        .key(id)
 }
 
-fn field(k: &Kit, id: &'static str, label: &str, edit: &rune::TextEdit, placeholder: &str, access: fn(&mut App) -> &mut rune::TextEdit) -> El {
+fn field(
+    k: &Kit,
+    id: &'static str,
+    label: &str,
+    edit: &rune::TextEdit,
+    placeholder: &str,
+    access: fn(&mut App) -> &mut rune::TextEdit,
+) -> El {
     TextInput::new(edit)
         .label(label)
         .placeholder(placeholder)
@@ -169,18 +277,36 @@ fn general(s: &App, k: &Kit, hair: f32) -> El {
         .width(CONTROL_W)
         .on_change(|s: &mut App, shortcut, _tx| s.change_hotkey(shortcut))
         .build(k);
-    let which = SegmentedControl::new(&["Right Shift", "Custom"], Some(if s.custom_hotkey { 1 } else { 0 }))
-        .label("Dictation shortcut")
-        .width(Some(CONTROL_W))
-        .on_pick(|s: &mut App, i: usize, _tx: &mut Tx| if i == 0 { s.use_right_shift() } else { s.use_custom_hotkey() })
-        .build(k)
-        .key("hotkey-kind");
-    let mode = SegmentedControl::new(&["Hold to talk", "Press to toggle"], Some(if f.mode == HotkeyMode::Hold { 0 } else { 1 }))
-        .label("How the shortcut works")
-        .width(Some(CONTROL_W))
-        .on_pick(|s: &mut App, i: usize, _tx: &mut Tx| s.form.mode = if i == 0 { HotkeyMode::Hold } else { HotkeyMode::Toggle })
-        .build(k)
-        .key("mode");
+    let which = SegmentedControl::new(
+        &["Right Shift", "Custom"],
+        Some(if s.custom_hotkey { 1 } else { 0 }),
+    )
+    .label("Dictation shortcut")
+    .width(Some(CONTROL_W))
+    .on_pick(|s: &mut App, i: usize, _tx: &mut Tx| {
+        if i == 0 {
+            s.use_right_shift()
+        } else {
+            s.use_custom_hotkey()
+        }
+    })
+    .build(k)
+    .key("hotkey-kind");
+    let mode = SegmentedControl::new(
+        &["Hold to talk", "Press to toggle"],
+        Some(if f.mode == HotkeyMode::Hold { 0 } else { 1 }),
+    )
+    .label("How the shortcut works")
+    .width(Some(CONTROL_W))
+    .on_pick(|s: &mut App, i: usize, _tx: &mut Tx| {
+        s.form.mode = if i == 0 {
+            HotkeyMode::Hold
+        } else {
+            HotkeyMode::Toggle
+        }
+    })
+    .build(k)
+    .key("mode");
     let hold_help = if cfg!(target_os = "macos") {
         "Hold: recording stops when you let go of the modifier keys (with Right Shift, a short tap is ignored so capitals still work). Press: press once to start, again to finish."
     } else {
@@ -194,29 +320,82 @@ fn general(s: &App, k: &Kit, hair: f32) -> El {
         which,
     )];
     if s.custom_hotkey {
-        rows.push(setting(k, "hotkey", "Custom shortcut", "Click, then press the new keys. Esc cancels, Backspace clears.", recorder));
+        rows.push(setting(
+            k,
+            "hotkey",
+            "Custom shortcut",
+            "Click, then press the new keys. Esc cancels, Backspace clears.",
+            recorder,
+        ));
     }
     rows.extend([
         setting(k, "mode", "Shortcut style", hold_help, mode),
-        setting(k, "paste", "Paste into the active app", "Off: the text is only copied to the clipboard.", switch(k, "paste", "Paste into the active app", f.paste, |s| s.form.paste = !s.form.paste)),
-        setting(k, "restore", "Keep my clipboard", "Put back what was on the clipboard after pasting.", switch(k, "restore", "Keep my clipboard", f.restore, |s| s.form.restore = !s.form.restore)),
-        setting(k, "overlay", "Recording indicator", "A small pill at the top of the screen while you speak.", switch(k, "overlay", "Recording indicator", f.overlay, |s| s.form.overlay = !s.form.overlay)),
+        setting(
+            k,
+            "paste",
+            "Paste into the active app",
+            "Off: the text is only copied to the clipboard.",
+            switch(k, "paste", "Paste into the active app", f.paste, |s| {
+                s.form.paste = !s.form.paste
+            }),
+        ),
+        setting(
+            k,
+            "restore",
+            "Keep my clipboard",
+            "Put back what was on the clipboard after pasting.",
+            switch(k, "restore", "Keep my clipboard", f.restore, |s| {
+                s.form.restore = !s.form.restore
+            }),
+        ),
+        setting(
+            k,
+            "overlay",
+            "Recording indicator",
+            "A small pill at the top of the screen while you speak.",
+            switch(k, "overlay", "Recording indicator", f.overlay, |s| {
+                s.form.overlay = !s.form.overlay
+            }),
+        ),
         setting(
             k,
             "autostart",
             "Start at login",
             "Applies right away.",
-            Switch::new(s.autostart).label("Start at login").hide_label().on_toggle(|s: &mut App| s.toggle_autostart()).build(k).key("autostart"),
+            Switch::new(s.autostart)
+                .label("Start at login")
+                .hide_label()
+                .on_toggle(|s: &mut App| s.toggle_autostart())
+                .build(k)
+                .key("autostart"),
         ),
     ]);
-    let mut page = col().child(header(k, "General", "Hold the shortcut, speak, let go: the text lands where your cursor is.")).child(card(k, hair, "card", rows));
+    let mut page = col()
+        .child(header(
+            k,
+            "General",
+            "Hold the shortcut, speak, let go: the text lands where your cursor is.",
+        ))
+        .child(card(k, hair, "card", rows));
     if let Some(last) = &s.last_text {
         page = page.child(
             col()
                 .key("last")
                 .gap(4.0)
-                .child(text("Last dictation").key("last-title").font(k.ty.ui_medium).color(k.c.text_base))
-                .child(text(last.clone()).key("last-text").font(k.ty.ui).color(k.c.text_muted).wrap().max_lines(4)),
+                .child(
+                    text("Last dictation")
+                        .key("last-title")
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_base),
+                )
+                .child(
+                    text(last.clone())
+                        .key("last-text")
+                        .font(k.ty.ui)
+                        .color(k.c.text_muted)
+                        .wrap()
+                        .max_lines(4),
+                ),
         );
     }
     page
@@ -230,7 +409,11 @@ const PROVIDERS: [(SttProvider, &str); 4] = [
 ];
 
 fn providers() -> &'static [(SttProvider, &'static str)] {
-    if LOCAL_AVAILABLE { &PROVIDERS } else { &PROVIDERS[1..] }
+    if LOCAL_AVAILABLE {
+        &PROVIDERS
+    } else {
+        &PROVIDERS[1..]
+    }
 }
 
 fn transcription(s: &App, k: &Kit, hair: f32) -> El {
@@ -243,23 +426,42 @@ fn transcription(s: &App, k: &Kit, hair: f32) -> El {
         .on_pick(|s: &mut App, i: usize, _tx: &mut Tx| s.form.provider = providers()[i].0)
         .build(k)
         .key("provider");
-    let choices = [CleanupProvider::Off, CleanupProvider::Codex, CleanupProvider::S1Mini];
-    let cleanup = SegmentedControl::new(&["Off", "Codex", "S1-mini"], choices.iter().position(|p| *p == f.cleanup))
-        .label("Transcript cleanup")
-        .width(Some(CONTROL_W))
-        .on_pick(move |s: &mut App, i: usize, _tx: &mut Tx| s.form.cleanup = choices[i])
-        .build(k)
-        .key("cleanup");
+    let choices = [
+        CleanupProvider::Off,
+        CleanupProvider::Codex,
+        CleanupProvider::S1Mini,
+    ];
+    let cleanup = SegmentedControl::new(
+        &["Off", "Codex", "S1-mini"],
+        choices.iter().position(|p| *p == f.cleanup),
+    )
+    .label("Transcript cleanup")
+    .width(Some(CONTROL_W))
+    .on_pick(move |s: &mut App, i: usize, _tx: &mut Tx| s.form.cleanup = choices[i])
+    .build(k)
+    .key("cleanup");
     let provider_help = match f.provider {
-        SttProvider::FishRealtime => "Fish Audio, streamed while you speak: words show up live and text is ready the moment you stop.",
+        SttProvider::FishRealtime => {
+            "Fish Audio, streamed while you speak: words show up live and text is ready the moment you stop."
+        }
         SttProvider::Fish => "Fish Audio, sent in one piece after you stop.",
-        SttProvider::Openai => "Any service with an OpenAI-style /audio/transcriptions endpoint: OpenAI, Groq, Fish Audio's compatible API or a local server.",
-        SttProvider::Local if LOCAL_AVAILABLE => "On this computer with a downloaded model. Nothing leaves your machine.",
+        SttProvider::Openai => {
+            "Any service with an OpenAI-style /audio/transcriptions endpoint: OpenAI, Groq, Fish Audio's compatible API or a local server."
+        }
+        SttProvider::Local if LOCAL_AVAILABLE => {
+            "On this computer with a downloaded model. Nothing leaves your machine."
+        }
         SttProvider::Local => "This build can't transcribe on this computer. Pick another service.",
     };
     let mut rows = vec![
         setting(k, "provider", "Service", provider_help, provider),
-        setting(k, "cleanup", "Transcript cleanup", "Codex sends the transcript through your ChatGPT sign-in. S1-mini cleans English locally and requires a running llama-server.", cleanup),
+        setting(
+            k,
+            "cleanup",
+            "Transcript cleanup",
+            "Codex sends the transcript through your ChatGPT sign-in. S1-mini cleans English locally and requires a running llama-server.",
+            cleanup,
+        ),
         setting(
             k,
             "language",
@@ -269,7 +471,18 @@ fn transcription(s: &App, k: &Kit, hair: f32) -> El {
             } else {
                 "A code such as en, es or de. Empty detects it."
             },
-            field(k, "language", "Language", &f.language, if f.provider == SttProvider::Local { "English" } else { "Automatic" }, |s| &mut s.form.language),
+            field(
+                k,
+                "language",
+                "Language",
+                &f.language,
+                if f.provider == SttProvider::Local {
+                    "English"
+                } else {
+                    "Automatic"
+                },
+                |s| &mut s.form.language,
+            ),
         ),
     ];
     if f.provider != SttProvider::Local {
@@ -278,7 +491,14 @@ fn transcription(s: &App, k: &Kit, hair: f32) -> El {
             "terms",
             "Words to recognise",
             "Names and jargon, separated by commas.",
-            field(k, "terms", "Words to recognise", &f.terms, "Acme, PTFE, …", |s| &mut s.form.terms),
+            field(
+                k,
+                "terms",
+                "Words to recognise",
+                &f.terms,
+                "Acme, PTFE, …",
+                |s| &mut s.form.terms,
+            ),
         ));
     }
     match f.provider {
@@ -287,14 +507,28 @@ fn transcription(s: &App, k: &Kit, hair: f32) -> El {
             "fish-live-model",
             "Live model",
             "",
-            field(k, "fish-live-model", "Live model", &f.fish_live_model, "transcribe-stream-1", |s| &mut s.form.fish_live_model),
+            field(
+                k,
+                "fish-live-model",
+                "Live model",
+                &f.fish_live_model,
+                "transcribe-stream-1",
+                |s| &mut s.form.fish_live_model,
+            ),
         )),
         SttProvider::Fish => rows.push(setting(
             k,
             "fish-model",
             "Model",
             "transcribe-1-pro or transcribe-1.",
-            field(k, "fish-model", "Model", &f.fish_model, "transcribe-1-pro", |s| &mut s.form.fish_model),
+            field(
+                k,
+                "fish-model",
+                "Model",
+                &f.fish_model,
+                "transcribe-1-pro",
+                |s| &mut s.form.fish_model,
+            ),
         )),
         SttProvider::Openai => {
             rows.push(setting(
@@ -302,14 +536,28 @@ fn transcription(s: &App, k: &Kit, hair: f32) -> El {
                 "openai-url",
                 "Server address",
                 "The base URL, ending in /v1.",
-                field(k, "openai-url", "Server address", &f.openai_url, "https://api.openai.com/v1", |s| &mut s.form.openai_url),
+                field(
+                    k,
+                    "openai-url",
+                    "Server address",
+                    &f.openai_url,
+                    "https://api.openai.com/v1",
+                    |s| &mut s.form.openai_url,
+                ),
             ));
             rows.push(setting(
                 k,
                 "openai-model",
                 "Model",
                 "For example gpt-4o-transcribe or whisper-large-v3.",
-                field(k, "openai-model", "Model", &f.openai_model, "gpt-4o-transcribe", |s| &mut s.form.openai_model),
+                field(
+                    k,
+                    "openai-model",
+                    "Model",
+                    &f.openai_model,
+                    "gpt-4o-transcribe",
+                    |s| &mut s.form.openai_model,
+                ),
             ));
         }
         SttProvider::Local => {
@@ -329,7 +577,13 @@ fn transcription(s: &App, k: &Kit, hair: f32) -> El {
             ));
         }
     }
-    let mut page = col().child(header(k, "Transcription", "Which service turns your speech into text.")).child(card(k, hair, "card", rows));
+    let mut page = col()
+        .child(header(
+            k,
+            "Transcription",
+            "Which service turns your speech into text.",
+        ))
+        .child(card(k, hair, "card", rows));
     if f.provider == SttProvider::Local && LOCAL_AVAILABLE {
         page = page.child(local_models(s, k, hair));
     }
@@ -358,32 +612,63 @@ fn local_models(s: &App, k: &Kit, hair: f32) -> El {
             let state = s.downloads.get(id);
             let mut status = match (state, installed) {
                 (Some(Download::Running(pct)), _) => format!("Downloading, {pct}%"),
-                (Some(Download::Failed(e)), _) => format!("Download failed: {}", e.lines().next().unwrap_or_default()),
+                (Some(Download::Failed(e)), _) => {
+                    format!("Download failed: {}", e.lines().next().unwrap_or_default())
+                }
                 (None, true) => "Downloaded".into(),
                 (None, false) => "Not downloaded".into(),
             };
             if using {
-                status.push_str(if installed { " · In use" } else { " · Selected: download it to dictate" });
+                status.push_str(if installed {
+                    " · In use"
+                } else {
+                    " · Selected: download it to dictate"
+                });
             }
-            let help = format!("{} · {} · {status}", languages(m), models::human_size(m.size()));
-            let mut controls = row().key(format!("model-{id}-controls")).gap(6.0).center_y();
+            let help = format!(
+                "{} · {} · {status}",
+                languages(m),
+                models::human_size(m.size())
+            );
+            let mut controls = row()
+                .key(format!("model-{id}-controls"))
+                .gap(6.0)
+                .center_y();
             match state {
                 Some(Download::Running(_)) => {
                     controls = controls.child(
-                        Button::new("Stop").variant(ButtonVariant::Neutral).on_press(move |s: &mut App| s.engine.send(crate::engine::Cmd::CancelDownload(id))).build(k).key(format!("model-{id}-stop")),
+                        Button::new("Stop")
+                            .variant(ButtonVariant::Neutral)
+                            .on_press(move |s: &mut App| {
+                                s.engine.send(crate::engine::Cmd::CancelDownload(id))
+                            })
+                            .build(k)
+                            .key(format!("model-{id}-stop")),
                     );
                 }
                 _ if !installed => {
-                    let label = if matches!(state, Some(Download::Failed(_))) { "Retry" } else { "Download" };
+                    let label = if matches!(state, Some(Download::Failed(_))) {
+                        "Retry"
+                    } else {
+                        "Download"
+                    };
                     controls = controls.child(
-                        Button::new(label).variant(ButtonVariant::Neutral).on_press(move |s: &mut App| s.download_model(id)).build(k).key(format!("model-{id}-download")),
+                        Button::new(label)
+                            .variant(ButtonVariant::Neutral)
+                            .on_press(move |s: &mut App| s.download_model(id))
+                            .build(k)
+                            .key(format!("model-{id}-download")),
                     );
                 }
                 _ => {}
             }
             if !using && f.local_model != "auto" && !matches!(state, Some(Download::Running(_))) {
                 controls = controls.child(
-                    Button::new("Use").variant(ButtonVariant::Neutral).on_press(move |s: &mut App| s.form.local_model = id.to_string()).build(k).key(format!("model-{id}-use")),
+                    Button::new("Use")
+                        .variant(ButtonVariant::Neutral)
+                        .on_press(move |s: &mut App| s.form.local_model = id.to_string())
+                        .build(k)
+                        .key(format!("model-{id}-use")),
                 );
             }
             if installed && !matches!(state, Some(Download::Running(_))) {
@@ -391,7 +676,9 @@ fn local_models(s: &App, k: &Kit, hair: f32) -> El {
                     Button::new("Delete")
                         .variant(ButtonVariant::Ghost)
                         .disabled(using)
-                        .on_press(move |s: &mut App| s.engine.send(crate::engine::Cmd::DeleteModel(id)))
+                        .on_press(move |s: &mut App| {
+                            s.engine.send(crate::engine::Cmd::DeleteModel(id))
+                        })
                         .build(k)
                         .key(format!("model-{id}-delete")),
                 );
@@ -403,14 +690,28 @@ fn local_models(s: &App, k: &Kit, hair: f32) -> El {
     col()
         .key("local-models")
         .gap(8.0)
-        .child(text("Models").key("models-title").role("heading").font(k.ty.ui_medium).color(k.c.text_base))
+        .child(
+            text("Models")
+                .key("models-title")
+                .role("heading")
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base),
+        )
         .child(card(k, hair, "models-card", rows))
         .child(
             row()
                 .key("models-folder")
                 .gap(8.0)
                 .center_y()
-                .child(text(format!("Kept in {}", folder.display())).key("models-folder-text").font(k.ty.ui).color(k.c.text_muted).grow(1.0).shrink().truncate())
+                .child(
+                    text(format!("Kept in {}", folder.display()))
+                        .key("models-folder-text")
+                        .font(k.ty.ui)
+                        .color(k.c.text_muted)
+                        .grow(1.0)
+                        .shrink()
+                        .truncate(),
+                )
                 .child(
                     Button::new("Show")
                         .variant(ButtonVariant::Ghost)
@@ -418,7 +719,10 @@ fn local_models(s: &App, k: &Kit, hair: f32) -> El {
                             let dir = s.models_dir();
                             let _ = std::fs::create_dir_all(&dir);
                             if let Err(e) = tx.open_path(&dir) {
-                                s.notice = Some(Notice::Error(format!("Cannot open {}: {e:?}", dir.display())));
+                                s.notice = Some(Notice::Error(format!(
+                                    "Cannot open {}: {e:?}",
+                                    dir.display()
+                                )));
                             }
                         })
                         .build(k)
@@ -427,26 +731,59 @@ fn local_models(s: &App, k: &Kit, hair: f32) -> El {
         )
 }
 
-const LATENCIES: [(&str, &str); 3] = [("low", "Low"), ("normal", "Normal"), ("balanced", "Balanced")];
+const LATENCIES: [(&str, &str); 3] = [
+    ("low", "Low"),
+    ("normal", "Normal"),
+    ("balanced", "Balanced"),
+];
 
 fn voice(s: &App, k: &Kit, hair: f32) -> El {
     let f = &s.form;
-    let latency = SegmentedControl::new(&LATENCIES.map(|l| l.1), LATENCIES.iter().position(|l| l.0 == f.latency))
-        .label("Latency")
-        .width(Some(CONTROL_W))
-        .on_pick(|s: &mut App, i: usize, _tx: &mut Tx| s.form.latency = LATENCIES[i].0.to_string())
-        .build(k)
-        .key("latency");
+    let latency = SegmentedControl::new(
+        &LATENCIES.map(|l| l.1),
+        LATENCIES.iter().position(|l| l.0 == f.latency),
+    )
+    .label("Latency")
+    .width(Some(CONTROL_W))
+    .on_pick(|s: &mut App, i: usize, _tx: &mut Tx| s.form.latency = LATENCIES[i].0.to_string())
+    .build(k)
+    .key("latency");
     let rows = vec![
         setting(
             k,
             "voice-id",
             "Voice",
             "A Fish Audio voice model ID. Empty uses Fish Audio's default voice.",
-            field(k, "voice-id", "Voice ID", &f.voice_id, "Default voice", |s| &mut s.form.voice_id),
+            field(
+                k,
+                "voice-id",
+                "Voice ID",
+                &f.voice_id,
+                "Default voice",
+                |s| &mut s.form.voice_id,
+            ),
         ),
-        setting(k, "tts-model", "Model", "For example s2.1-pro.", field(k, "tts-model", "Speech model", &f.tts_model, "s2.1-pro", |s| &mut s.form.tts_model)),
-        setting(k, "latency", "Latency", "Low starts speaking soonest.", latency),
+        setting(
+            k,
+            "tts-model",
+            "Model",
+            "For example s2.1-pro.",
+            field(
+                k,
+                "tts-model",
+                "Speech model",
+                &f.tts_model,
+                "s2.1-pro",
+                |s| &mut s.form.tts_model,
+            ),
+        ),
+        setting(
+            k,
+            "latency",
+            "Latency",
+            "Low starts speaking soonest.",
+            latency,
+        ),
         setting(
             k,
             "try",
@@ -465,12 +802,400 @@ fn voice(s: &App, k: &Kit, hair: f32) -> El {
                         .build(k)
                         .key("try-text"),
                 )
-                .child(Button::new("Speak").variant(ButtonVariant::Neutral).on_press(|s: &mut App| s.try_voice()).build(k).key("try-speak")),
+                .child(
+                    Button::new("Speak")
+                        .variant(ButtonVariant::Neutral)
+                        .on_press(|s: &mut App| s.try_voice())
+                        .build(k)
+                        .key("try-speak"),
+                ),
         ),
     ];
+    let mut reply = col()
+        .key("reply-draft")
+        .gap(8.0)
+        .child(
+            text("Coding reply")
+                .key("reply-title")
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base),
+        )
+        .child(
+            TextInput::new(&s.pi_project)
+                .label("Project folder for a new managed Codex or Pi session")
+                .placeholder("Enter an existing absolute folder path")
+                .width(Some(CONTROL_W))
+                .on_edit(|s: &mut App| &mut s.pi_project)
+                .build(k)
+                .key("agent-project-folder"),
+        )
+        .child(
+            text(format!(
+                "Codex App Server · app-owned local process · {}",
+                s.codex_status
+            ))
+            .key("codex-status")
+            .font(k.ty.ui)
+            .color(k.c.text_muted),
+        );
+    if let Some(thread_id) = &s.codex_thread_id {
+        reply = reply.child(
+            text(format!("Thread: {thread_id}"))
+                .key("codex-thread-id")
+                .font(k.ty.ui)
+                .color(k.c.text_muted),
+        );
+    }
+    if let Some(answer) = &s.codex_reply {
+        reply = reply.child(
+            text(format!("Codex reply: {answer}"))
+                .key("codex-reply")
+                .font(k.ty.ui)
+                .color(k.c.text_base),
+        );
+    }
+    if let Some(question) = &s.codex_question {
+        reply = reply
+            .child(
+                text(format!(
+                    "Codex needs an answer in its managed session:\n{question}"
+                ))
+                .key("codex-question")
+                .font(k.ty.ui)
+                .color(k.c.text_base),
+            )
+            .child(
+                Button::new("Cancel this Codex turn")
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(|s: &mut App| s.engine.send(crate::engine::Cmd::CancelCodexTurn))
+                    .build(k)
+                    .key("cancel-codex-question"),
+            );
+    }
+    if let Some(approval) = &s.codex_approval {
+        reply = reply.child(
+            text(if approval.summary.is_empty() {
+                format!(
+                    "{}: no safe preview is available. Whisperstream will not approve it.",
+                    approval.kind
+                )
+            } else {
+                format!("{}: {}", approval.kind, approval.summary)
+            })
+            .key("codex-approval")
+            .font(k.ty.ui)
+            .color(k.c.text_base),
+        );
+        if approval.summary.is_empty() {
+            reply = reply.child(
+                Button::new("Cancel this Codex turn")
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(|s: &mut App| s.engine.send(crate::engine::Cmd::CancelCodexTurn))
+                    .build(k)
+                    .key("cancel-codex-turn"),
+            );
+        } else {
+            reply = reply.child(
+                row()
+                    .gap(8.0)
+                    .child(
+                        Button::new("Approve this request")
+                            .variant(ButtonVariant::Neutral)
+                            .on_press(|s: &mut App| {
+                                if let Some(request_id) = s
+                                    .codex_approval
+                                    .as_ref()
+                                    .map(|approval| approval.request_id.clone())
+                                {
+                                    s.engine.send(crate::engine::Cmd::ResolveCodexApproval {
+                                        request_id,
+                                        decision: "accept",
+                                    });
+                                }
+                            })
+                            .build(k)
+                            .key("approve-codex-request"),
+                    )
+                    .child(
+                        Button::new("Decline this request")
+                            .variant(ButtonVariant::Ghost)
+                            .on_press(|s: &mut App| {
+                                if let Some(request_id) = s
+                                    .codex_approval
+                                    .as_ref()
+                                    .map(|approval| approval.request_id.clone())
+                                {
+                                    s.engine.send(crate::engine::Cmd::ResolveCodexApproval {
+                                        request_id,
+                                        decision: "decline",
+                                    });
+                                }
+                            })
+                            .build(k)
+                            .key("decline-codex-request"),
+                    ),
+            );
+        }
+    }
+    if s.codex_thread_id.is_some() {
+        reply = reply.child(
+            Button::new("Disconnect Codex")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|s: &mut App| s.engine.send(crate::engine::Cmd::DisconnectCodex))
+                .build(k)
+                .key("disconnect-codex"),
+        );
+    } else if !s.codex_status.starts_with("Starting") {
+        reply = reply.child(
+            Button::new("Connect Codex (start a new thread)")
+                .variant(ButtonVariant::Neutral)
+                .on_press(|s: &mut App| {
+                    s.engine.send(crate::engine::Cmd::ConnectCodex(
+                        s.pi_project.text.trim().to_string(),
+                    ))
+                })
+                .build(k)
+                .key("connect-codex"),
+        );
+    }
+    if let Some(draft) = &s.reply_draft {
+        reply = reply
+            .child(
+                TextInput::new(draft)
+                    .label("Reply draft")
+                    .width(Some(CONTROL_W))
+                    .on_edit(|s: &mut App| s.reply_draft.as_mut().expect("reply draft exists"))
+                    .build(k)
+                    .key("reply-text"),
+            )
+            .child(
+                row()
+                    .gap(8.0)
+                    .child(
+                        Button::new("Copy reply")
+                            .variant(ButtonVariant::Neutral)
+                            .on_press(|s: &mut App| {
+                                let text = s.reply_draft.as_ref().and_then(crate::reply_text);
+                                if let Some(text) = text {
+                                    match arboard::Clipboard::new()
+                                        .and_then(|mut clipboard| clipboard.set_text(text))
+                                    {
+                                        Ok(()) => s.notice = Some(crate::Notice::Info(
+                                            "Reply copied. Paste it into the chosen agent session."
+                                                .into(),
+                                        )),
+                                        Err(e) => {
+                                            s.notice = Some(crate::Notice::Error(format!(
+                                                "Cannot copy reply: {e}"
+                                            )))
+                                        }
+                                    }
+                                }
+                            })
+                            .build(k)
+                            .key("copy-reply"),
+                    )
+                    .child(
+                        Button::new("Discard")
+                            .variant(ButtonVariant::Ghost)
+                            .on_press(|s: &mut App| s.reply_draft = None)
+                            .build(k)
+                            .key("discard-reply"),
+                    ),
+            );
+        if s.codex_thread_id.is_some() {
+            reply = reply.child(
+                Button::new("Send draft to this Codex thread")
+                    .variant(ButtonVariant::Neutral)
+                    .on_press(|s: &mut App| {
+                        if let Some(text) = s.reply_draft.as_ref().and_then(crate::reply_text) {
+                            s.engine.send(crate::engine::Cmd::SendCodex(text));
+                        } else {
+                            s.notice = Some(crate::Notice::Error(
+                                "Edit or record a non-empty reply first.".into(),
+                            ));
+                        }
+                    })
+                    .build(k)
+                    .key("send-codex"),
+            );
+        }
+    }
+    reply = reply.child(
+        text(format!(
+            "Pi RPC · app-owned local process · {}",
+            s.pi_status
+        ))
+        .key("pi-status")
+        .font(k.ty.ui)
+        .color(k.c.text_muted),
+    );
+    if let Some(session_id) = &s.pi_session_id {
+        reply = reply.child(
+            text(format!("Pi session: {session_id}"))
+                .key("pi-session-id")
+                .font(k.ty.ui)
+                .color(k.c.text_muted),
+        );
+        if let Some(answer) = &s.pi_reply {
+            reply = reply.child(
+                text(format!("Pi reply: {answer}"))
+                    .key("pi-reply")
+                    .font(k.ty.ui)
+                    .color(k.c.text_base),
+            );
+        }
+        reply = reply.child(
+            Button::new("Disconnect Pi")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|s: &mut App| s.engine.send(crate::engine::Cmd::DisconnectPi))
+                .build(k)
+                .key("disconnect-pi"),
+        );
+        if s.reply_draft.is_some() {
+            reply = reply.child(
+                Button::new("Send draft to this Pi session")
+                    .variant(ButtonVariant::Neutral)
+                    .on_press(|s: &mut App| {
+                        if let Some(text) = s.reply_draft.as_ref().and_then(crate::reply_text) {
+                            s.engine.send(crate::engine::Cmd::SendPi(text));
+                        } else {
+                            s.notice = Some(crate::Notice::Error(
+                                "Edit or record a non-empty reply first.".into(),
+                            ));
+                        }
+                    })
+                    .build(k)
+                    .key("send-pi"),
+            );
+        }
+    } else if !s.pi_status.starts_with("Starting") {
+        reply = reply.child(
+            Button::new("Connect Pi in this folder")
+                .variant(ButtonVariant::Neutral)
+                .on_press(|s: &mut App| {
+                    s.engine.send(crate::engine::Cmd::ConnectPi(
+                        s.pi_project.text.trim().to_string(),
+                    ))
+                })
+                .build(k)
+                .key("connect-pi"),
+        );
+    }
+    reply = reply.child(text(format!("Claude Code · app-owned local process · {} · permission prompts are denied when no host approval UI is available", s.claude_status)).key("claude-status").font(k.ty.ui).color(k.c.text_muted));
+    if let Some(id)=&s.claude_session_id {
+        reply=reply.child(text(format!("Claude session: {id}")).key("claude-session-id").font(k.ty.ui).color(k.c.text_muted));
+        if let Some(answer)=&s.claude_reply { reply=reply.child(text(format!("Claude reply: {answer}")).key("claude-reply").font(k.ty.ui).color(k.c.text_base)); }
+        reply=reply.child(Button::new("Disconnect Claude Code").variant(ButtonVariant::Ghost).on_press(|s:&mut App|s.engine.send(crate::engine::Cmd::DisconnectClaude)).build(k).key("disconnect-claude"));
+        if s.reply_draft.is_some() { reply=reply.child(Button::new("Send draft to this Claude session").variant(ButtonVariant::Neutral).on_press(|s:&mut App|{if let Some(text)=s.reply_draft.as_ref().and_then(crate::reply_text){s.engine.send(crate::engine::Cmd::SendClaude(text));}else{s.notice=Some(crate::Notice::Error("Edit or record a non-empty reply first.".into()));}}).build(k).key("send-claude")); }
+    } else if !s.claude_status.starts_with("Starting") { reply=reply.child(Button::new("Connect Claude Code in this folder").variant(ButtonVariant::Neutral).on_press(|s:&mut App|s.engine.send(crate::engine::Cmd::ConnectClaude(s.pi_project.text.trim().to_string()))).build(k).key("connect-claude")); }
+    reply=reply.child(Button::new("List Orca sessions").variant(ButtonVariant::Neutral).on_press(|s:&mut App|s.engine.send(crate::engine::Cmd::ListOrca)).build(k).key("list-orca"));
+    for session in &s.orca_sessions { reply=reply.child(text(format!("{} · {} · {} · {}",session.id,session.kind,session.title,session.state)).key(format!("orca-row-{}",session.id)).font(k.ty.ui).color(k.c.text_muted)); }
+    reply=reply.child(TextInput::new(&s.orca_session_edit).label("Orca session ID (copy from list)").placeholder("Paste an Orca session ID").width(Some(CONTROL_W)).on_edit(|s:&mut App|&mut s.orca_session_edit).build(k).key("orca-session-id"))
+        .child(Button::new("Inspect this Orca session").variant(ButtonVariant::Neutral).on_press(|s:&mut App|s.engine.send(crate::engine::Cmd::InspectOrca(s.orca_session_edit.text.trim().to_string()))).build(k).key("inspect-orca"))
+        .child(Button::new("Start Orca history monitor").variant(ButtonVariant::Neutral).on_press(|s:&mut App|s.engine.send(crate::engine::Cmd::StartOrcaMonitor(s.orca_session_edit.text.trim().to_string()))).build(k).key("start-orca-monitor"))
+        .child(Button::new("Stop Orca history monitor").variant(ButtonVariant::Ghost).on_press(|s:&mut App|s.engine.send(crate::engine::Cmd::StopOrcaMonitor)).build(k).key("stop-orca-monitor"))
+        .child(text(format!("Orca · {}",s.orca_status)).key("orca-status").font(k.ty.ui).color(k.c.text_muted));
+    if let Some(kind)=&s.orca_kind {
+        let observed_id=s.orca_observed_id.as_deref().unwrap_or("unknown");
+        reply=reply.child(text(format!("Observed target: {} Orca session · {}",kind,observed_id)).key("orca-target").font(k.ty.ui).color(k.c.text_base));
+        if let Some(answer)=&s.orca_reply { let visible_answer=answer.clone();reply=reply.child(text(format!("Orca session history · latest assistant message (not correlated to a sent draft): {answer}")).key("orca-reply").font(k.ty.ui).color(k.c.text_base));if s.speak_agent_replies {reply=reply.child(Button::new("Play selected Orca session history").variant(ButtonVariant::Neutral).on_press(move|s:&mut App|{if let Some(id)=s.orca_observed_id.clone().filter(|id|id==s.orca_session_edit.text.trim()){s.engine.send(crate::engine::Cmd::PlayOrcaHistory(id,visible_answer.clone()));}}).build(k).key("play-orca-history"));}else{reply=reply.child(text("Enable agent reply playback to play this history message.").key("orca-playback-disabled").font(k.ty.ui).color(k.c.text_muted));} }
+        if kind=="chat" && s.orca_observed_id.as_deref()==Some(s.orca_session_edit.text.trim()) && s.reply_draft.is_some() && !s.orca_send_locked { reply=reply.child(Button::new("Send draft to this Orca chat").variant(ButtonVariant::Neutral).on_press(|s:&mut App|{if let Some(text)=s.reply_draft.as_ref().and_then(crate::reply_text){if let Some(id)=s.orca_observed_id.clone().filter(|id|id==s.orca_session_edit.text.trim()){s.engine.send(crate::engine::Cmd::SendOrca(id,text));}}else{s.notice=Some(crate::Notice::Error("Edit or record a non-empty reply first.".into()));}}).build(k).key("send-orca")); }
+        if kind=="chat" && s.orca_send_locked { reply=reply.child(text("Inspect this session before another send. The previous delivery may still be queued or running.").key("orca-send-locked").font(k.ty.ui).color(k.c.text_muted)); }
+        if kind=="terminal" && s.reply_draft.is_some() { reply=reply.child(text("Terminal conversations are read-only here. Copy the reviewed draft and paste it in the selected Orca terminal yourself.").key("orca-terminal-manual").font(k.ty.ui).color(k.c.text_muted)); }
+    }
+    reply=reply.child(TextInput::new(&s.desktop_hook_session_edit).label("Desktop session ID to observe (blank = discover only)").placeholder("Paste session ID from the event stream").width(Some(CONTROL_W)).on_edit(|s:&mut App|&mut s.desktop_hook_session_edit).build(k).key("desktop-hook-session"))
+        .child(Button::new(if s.desktop_hook_observing {"Stop desktop observer"} else {"Start desktop observer for this project"}).variant(ButtonVariant::Neutral).on_press(|s:&mut App|s.engine.send(if s.desktop_hook_observing {crate::engine::Cmd::StopDesktopHooks} else {crate::engine::Cmd::StartDesktopHooks(s.pi_project.text.trim().to_string(),s.desktop_hook_session_edit.text.trim().to_string())})).build(k).key("desktop-hook-toggle"))
+        .child(text(format!("Desktop observer · {} · project-local and opt-in",s.desktop_hook_status)).key("desktop-hook-status").font(k.ty.ui).color(k.c.text_muted));
+    if !s.desktop_hook_sessions.is_empty() { reply=reply.child(text(format!("Sessions seen in this project: {}. Enter one above and restart observation to follow it.",s.desktop_hook_sessions.join(", "))).key("desktop-hook-sessions").font(k.ty.ui).color(k.c.text_muted)); }
+    if let Some(event)=&s.desktop_hook_target {
+        reply=reply.child(text(format!("Observed target: {} session {} · {}{}",event.provider,event.session_id,event.state,event.turn_id.as_deref().map(|id|format!(" · turn {id}")).unwrap_or_default())).key("desktop-hook-target").font(k.ty.ui).color(k.c.text_base));
+        if let Some(answer)=&event.reply {
+            reply=reply.child(text(format!("Observed final message: {answer}")).key("desktop-hook-reply").font(k.ty.ui).color(k.c.text_base));
+        }
+    }
+    if s.voice_draft_recording {
+        reply = reply.child(
+            row()
+                .gap(8.0)
+                .child(
+                    Button::new("Stop voice draft")
+                        .variant(ButtonVariant::Neutral)
+                        .on_press(|s: &mut App| s.engine.send(crate::engine::Cmd::FinishVoiceDraft))
+                        .build(k)
+                        .key("stop-voice-draft"),
+                )
+                .child(
+                    Button::new("Cancel recording")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|s: &mut App| s.engine.send(crate::engine::Cmd::CancelVoiceDraft))
+                        .build(k)
+                        .key("cancel-voice-draft"),
+                ),
+        );
+    } else {
+        reply = reply.child(
+            Button::new("Record voice reply")
+                .variant(ButtonVariant::Neutral)
+                .on_press(|s: &mut App| s.engine.send(crate::engine::Cmd::VoiceDraft))
+                .build(k)
+                .key("record-voice-reply"),
+        );
+    }
+    reply = reply
+        .child(
+            Button::new("Use recognized draft for reply")
+                .variant(ButtonVariant::Neutral)
+                .on_press(|s: &mut App| s.prepare_reply())
+                .build(k)
+                .key("prepare-reply"),
+        )
+        .child(
+            row()
+                .gap(8.0)
+                .child(
+                    Switch::new(s.speak_agent_replies)
+                        .label("Speak agent replies aloud")
+                        .hide_label()
+                        .on_toggle(|s: &mut App| {
+                            s.speak_agent_replies = !s.speak_agent_replies;
+                            s.engine
+                                .send(crate::engine::Cmd::SpeakAgentReplies(s.speak_agent_replies));
+                        })
+                        .build(k)
+                        .key("speak-agent-replies"),
+                )
+                .child(
+                    Button::new(if s.speech_muted {
+                        "Unmute speech"
+                    } else {
+                        "Mute speech"
+                    })
+                    .variant(ButtonVariant::Neutral)
+                    .on_press(|s: &mut App| {
+                        s.speech_muted = !s.speech_muted;
+                        s.engine
+                            .send(crate::engine::Cmd::MuteSpeech(s.speech_muted));
+                    })
+                    .build(k)
+                    .key("mute-speech"),
+                )
+                .child(
+                    Button::new("Stop playback")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|s: &mut App| s.engine.send(crate::engine::Cmd::StopSpeech))
+                        .build(k)
+                        .key("stop-playback"),
+                ),
+        );
     col()
-        .child(header(k, "Voice", "Fish Audio reads text aloud: \"Speak Clipboard\" in the menu, or the button below."))
+        .child(header(
+            k,
+            "Voice",
+            "Fish Audio reads text aloud: \"Speak Clipboard\" in the menu, or the button below.",
+        ))
         .child(card(k, hair, "card", rows))
+        .child(reply)
 }
 
 fn key_row(s: &App, k: &Kit, service: Service) -> El {
@@ -481,12 +1206,18 @@ fn key_row(s: &App, k: &Kit, service: Service) -> El {
     let saved = &s.key_hints[i];
     let help = match (saved, service) {
         (Some(hint), _) => format!("Saved ({hint}). Paste a new key to replace it."),
-        (None, Service::Fish) => "Needed for Fish transcription and the voice. Get one at fish.audio.".to_string(),
+        (None, Service::Fish) => {
+            "Needed for Fish transcription and the voice. Get one at fish.audio.".to_string()
+        }
         (None, Service::OpenAi) => "Leave empty for local servers that need no key.".to_string(),
     };
     let input = TextInput::new(&s.key_edits[i])
         .label(format!("{title} API key"))
-        .placeholder(if saved.is_some() { "New key" } else { "Paste key" })
+        .placeholder(if saved.is_some() {
+            "New key"
+        } else {
+            "Paste key"
+        })
         .secure()
         .width(Some(CONTROL_W - 70.0))
         .on_edit(move |s: &mut App| &mut s.key_edits[i])
@@ -508,7 +1239,11 @@ fn key_row(s: &App, k: &Kit, service: Service) -> El {
         );
     let controls = if saved.is_some() {
         controls.child(
-            Button::new("Remove").variant(ButtonVariant::Ghost).on_press(move |s: &mut App| s.remove_key(service)).build(k).key(format!("{id}-remove")),
+            Button::new("Remove")
+                .variant(ButtonVariant::Ghost)
+                .on_press(move |s: &mut App| s.remove_key(service))
+                .build(k)
+                .key(format!("{id}-remove")),
         )
     } else {
         controls
@@ -524,21 +1259,29 @@ fn keys(s: &App, k: &Kit, hair: f32) -> El {
     } else {
         "Keys are kept in the system keyring, never in the settings file."
     };
-    let mut page = col()
-        .child(header(k, "API keys", store))
-        .child(card(k, hair, "card", vec![key_row(s, k, Service::Fish), key_row(s, k, Service::OpenAi)]));
+    let mut page = col().child(header(k, "API keys", store)).child(card(
+        k,
+        hair,
+        "card",
+        vec![key_row(s, k, Service::Fish), key_row(s, k, Service::OpenAi)],
+    ));
     let overrides: Vec<String> = [&s.cfg.fish.api_key_env, &s.cfg.openai.api_key_env]
         .into_iter()
-        .filter(|name| !name.is_empty() && std::env::var(name.as_str()).is_ok_and(|v| !v.trim().is_empty()))
+        .filter(|name| {
+            !name.is_empty() && std::env::var(name.as_str()).is_ok_and(|v| !v.trim().is_empty())
+        })
         .map(|name| name.to_string())
         .collect();
     if !overrides.is_empty() {
         page = page.child(
-            text(format!("{} is set in the environment and takes priority over the saved key.", overrides.join(" and ")))
-                .key("env-note")
-                .font(k.ty.ui)
-                .color(k.c.text_muted)
-                .wrap(),
+            text(format!(
+                "{} is set in the environment and takes priority over the saved key.",
+                overrides.join(" and ")
+            ))
+            .key("env-note")
+            .font(k.ty.ui)
+            .color(k.c.text_muted)
+            .wrap(),
         );
     }
     page
@@ -546,7 +1289,13 @@ fn keys(s: &App, k: &Kit, hair: f32) -> El {
 
 fn about(s: &App, k: &Kit, hair: f32) -> El {
     let mut rows = vec![
-        setting(k, "version", "Version", &format!("Whisperstream {} (Rust edition)", env!("CARGO_PKG_VERSION")), el()),
+        setting(
+            k,
+            "version",
+            "Version",
+            &format!("Whisperstream {} (Rust edition)", env!("CARGO_PKG_VERSION")),
+            el(),
+        ),
         setting(
             k,
             "settings-file",
@@ -555,9 +1304,16 @@ fn about(s: &App, k: &Kit, hair: f32) -> El {
             Button::new("Show")
                 .variant(ButtonVariant::Neutral)
                 .on_press_tx(|s: &mut App, tx: &mut Tx| {
-                    let target = s.path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| s.path.clone());
+                    let target = s
+                        .path
+                        .parent()
+                        .map(|p| p.to_path_buf())
+                        .unwrap_or_else(|| s.path.clone());
                     if let Err(e) = tx.open_path(&target) {
-                        s.notice = Some(Notice::Error(format!("Cannot open {}: {e:?}", target.display())));
+                        s.notice = Some(Notice::Error(format!(
+                            "Cannot open {}: {e:?}",
+                            target.display()
+                        )));
                     }
                 })
                 .build(k)
@@ -593,23 +1349,62 @@ fn about(s: &App, k: &Kit, hair: f32) -> El {
         "quit",
         "Quit",
         "Stops listening for the shortcut until you open Whisperstream again.",
-        Button::new("Quit Whisperstream").variant(ButtonVariant::Neutral).on_press_tx(|_s: &mut App, tx: &mut Tx| tx.quit()).build(k).key("quit"),
+        Button::new("Quit Whisperstream")
+            .variant(ButtonVariant::Neutral)
+            .on_press_tx(|_s: &mut App, tx: &mut Tx| tx.quit())
+            .build(k)
+            .key("quit"),
     ));
-    col().child(header(k, "About", "")).child(card(k, hair, "card", rows))
+    col()
+        .child(header(k, "About", ""))
+        .child(card(k, hair, "card", rows))
 }
 
 fn footer(s: &App, k: &Kit) -> El {
     let dirty = s.dirty();
     let (message, color) = match &s.notice {
-        Some(Notice::Error(error)) => (error.lines().next().unwrap_or_default().to_string(), k.c.text_base),
+        Some(Notice::Error(error)) => (
+            error.lines().next().unwrap_or_default().to_string(),
+            k.c.text_base,
+        ),
         Some(Notice::Info(message)) => (message.clone(), k.c.text_muted),
-        None if dirty => (format!("Unsaved changes. {} saves.", if cfg!(target_os = "macos") { "⌘S" } else { "Ctrl+S" }), k.c.text_muted),
+        None if dirty => (
+            format!(
+                "Unsaved changes. {} saves.",
+                if cfg!(target_os = "macos") {
+                    "⌘S"
+                } else {
+                    "Ctrl+S"
+                }
+            ),
+            k.c.text_muted,
+        ),
         None => (String::new(), k.c.text_muted),
     };
-    let mut status = row().key("status").role("status").label(message.clone()).live_region(rune::LiveRegion::Polite).grow(1.0).shrink().gap(6.0).center_y();
+    let mut status = row()
+        .key("status")
+        .role("status")
+        .label(message.clone())
+        .live_region(rune::LiveRegion::Polite)
+        .grow(1.0)
+        .shrink()
+        .gap(6.0)
+        .center_y();
     match &s.notice {
-        Some(Notice::Error(_)) => status = status.child(icon(&oc::WARNING, 16.0).key("status-icon").color(k.c.icon_base)),
-        Some(Notice::Info(_)) => status = status.child(icon(&oc::CIRCLE_CHECK, 16.0).key("status-icon").color(k.c.icon_muted)),
+        Some(Notice::Error(_)) => {
+            status = status.child(
+                icon(&oc::WARNING, 16.0)
+                    .key("status-icon")
+                    .color(k.c.icon_base),
+            )
+        }
+        Some(Notice::Info(_)) => {
+            status = status.child(
+                icon(&oc::CIRCLE_CHECK, 16.0)
+                    .key("status-icon")
+                    .color(k.c.icon_muted),
+            )
+        }
         None => {}
     }
     row()
@@ -619,7 +1414,29 @@ fn footer(s: &App, k: &Kit) -> El {
         .py(12.0)
         .gap(8.0)
         .center_y()
-        .child(status.child(text(message).key("status-text").font(k.ty.ui).color(color).truncate()))
-        .child(Button::new("Revert").variant(ButtonVariant::Neutral).disabled(!dirty).on_press(|s: &mut App| s.revert()).build(k).key("revert"))
-        .child(Button::new("Save").variant(ButtonVariant::Contrast).disabled(!dirty).on_press(|s: &mut App| s.save()).build(k).key("save"))
+        .child(
+            status.child(
+                text(message)
+                    .key("status-text")
+                    .font(k.ty.ui)
+                    .color(color)
+                    .truncate(),
+            ),
+        )
+        .child(
+            Button::new("Revert")
+                .variant(ButtonVariant::Neutral)
+                .disabled(!dirty)
+                .on_press(|s: &mut App| s.revert())
+                .build(k)
+                .key("revert"),
+        )
+        .child(
+            Button::new("Save")
+                .variant(ButtonVariant::Contrast)
+                .disabled(!dirty)
+                .on_press(|s: &mut App| s.save())
+                .build(k)
+                .key("save"),
+        )
 }

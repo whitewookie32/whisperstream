@@ -2,3 +2,5 @@ target/
 /dist
 *.swp
 .DS_Store
+# Local hook events can contain sensitive agent replies.
+.whisperstream/desktop-agent-events/

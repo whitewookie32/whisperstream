@@ -1,0 +1,13 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "whisperstream desktop-hook codex", "timeout": 3 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "whisperstream desktop-hook codex", "timeout": 3 }] }
+    ],
+    "Interrupt": [
+      { "hooks": [{ "type": "command", "command": "whisperstream desktop-hook codex", "timeout": 3 }] }
+    ]
+  }
+}

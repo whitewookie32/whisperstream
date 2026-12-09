@@ -63,6 +63,8 @@ enum Cmd {
         #[command(subcommand)]
         action: ConfigCmd,
     },
+    /// Receive one documented Codex or Claude project hook event from standard input.
+    DesktopHook { hook_provider: String },
 }
 
 #[derive(Subcommand)]
@@ -112,10 +114,14 @@ fn preview(ev: Event) {
 }
 
 /// Commands the program answers without starting the app.
-pub const COMMANDS: &[&str] = &["dictate", "transcribe", "speak", "models", "config", "help", "--help", "-h", "--version", "-V"];
+pub const COMMANDS: &[&str] = &["dictate", "transcribe", "speak", "models", "config", "desktop-hook", "help", "--help", "-h", "--version", "-V"];
 
 pub fn main() -> Result<()> {
     let cli = Cli::parse();
+    if let Cmd::DesktopHook { hook_provider } = &cli.cmd {
+        let mut input=std::io::stdin().lock();
+        return crate::desktop_hooks::receive(hook_provider,&mut input).map_err(anyhow::Error::msg);
+    }
     let path = cli.config.clone().unwrap_or_else(Config::default_path);
     let mut cfg = Config::load(&path)?;
     if let Some(p) = cli.provider {
@@ -128,6 +134,25 @@ pub fn main() -> Result<()> {
     match cli.cmd {
         Cmd::Config { action } => config_cmd(action, &path, &cfg),
         other => tokio::runtime::Runtime::new()?.block_on(run_async(other, cfg)),
+    }
+}
+
+#[cfg(test)]
+mod parser_tests {
+    use super::*;
+
+    #[test]
+    fn desktop_hook_provider_does_not_shadow_global_stt_provider() {
+        let cli=Cli::try_parse_from(["whisperstream","--provider","fish","desktop-hook","codex"]).unwrap();
+        assert_eq!(cli.provider,Some(SttProvider::Fish));
+        assert!(matches!(cli.cmd,Cmd::DesktopHook{hook_provider} if hook_provider=="codex"));
+        assert!(Cli::try_parse_from(["whisperstream","--provider","openai","desktop-hook","claude"]).is_ok());
+    }
+
+    #[test]
+    fn cli_entry_detection_accepts_global_options_before_subcommand() {
+        let args=["whisperstream","--config","settings.toml","--provider","fish","desktop-hook","codex"];
+        assert!(args.iter().skip(1).any(|a|COMMANDS.contains(a)));
     }
 }
 
@@ -232,6 +257,7 @@ async fn run_async(cmd: Cmd, mut cfg: Config) -> Result<()> {
                 }
             }
         }
+        Cmd::DesktopHook { .. } => unreachable!("handled before configuration loading"),
         Cmd::Models { action } => models_cmd(action, &cfg).await?,
         Cmd::Config { .. } => unreachable!(),
     }
