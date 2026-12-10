@@ -1,11 +1,13 @@
 # Desktop reply hooks
 
-Set up hooks in a project you trust. Codex uses the sample in `.codex/hooks.json`. For Claude Code, merge the sample's `hooks` entries into `.claude/settings.json`. Preserve hooks you already use. Review and enable the new hooks in the provider. If the provider cannot find `whisperstream`, use the absolute path to the executable in the hook commands.
+Use the hooks in a project you trust. Codex uses the sample in `.codex/hooks.json`. For Claude Code, merge the sample's `hooks` entries into `.claude/settings.json`. Preserve unrelated hooks and replace the older Whisperstream entries if you tested a prior version. Review and trust the hook commands in your provider. If the provider cannot find `whisperstream`, use the absolute path to the executable.
 
-Add `.whisperstream/desktop-agent-events/` to the project's local Git exclude file or `.gitignore` before enabling the hooks. The local event files include reply text from the provider. Whisperstream does not open or copy transcript files.
+1. In Whisperstream, choose the same project folder and click **Start desktop observer for this project**. Leave the desktop session filter blank to follow fresh turns from every hook-enabled session in that folder.
+2. Enable **Speak agent replies aloud** and configure Fish Audio. The prompt hook asks the agent for a short spoken summary. After a matching completion, Whisperstream reads the summary or readable prose and asks **Would you like to respond?**
+3. Choose **Record reply** or **Skip**. Edit your draft, then choose **Send reply to source session** while it is available. The agent receives your text through that turn's completion hook. If the reply window closes, use **Copy reply** and paste into the named session.
 
-1. In Whisperstream, choose the same project folder and click **Start desktop observer for this project**. Leave the desktop session filter blank to listen for new prompts in every hook-enabled session in that folder.
-2. Enable **Speak agent replies aloud**. Submit a new prompt in Codex or Claude Code. Whisperstream reads its matched final reply, asks **Would you like to respond?**, and queues replies from other sessions until you choose **Record reply** or **Skip**.
-3. To respond, record a draft and review it in Whisperstream. Use **Copy reply** and paste it into the provider session named in the draft.
+The live hook uses a local connection and holds a matched completion for up to 57 seconds while you listen and review. Skipping, muting, stopping the observer, or closing Whisperstream lets the agent finish. If another hook or the provider prevents continuation, use the copy option. Start a fresh turn to open the next direct reply window. Keep any provider approval prompts in the provider.
 
-Existing event records are skipped when you start the observer. **Stop desktop observer**, mute, or turning off reply speech clears pending playback. Claude Code versions before 2.1.335 do not support the sample's `Interrupt` hook. See [Windows testing](WINDOWS-TESTING.md) for the release checklist.
+The live examples store no reply files in the project. A previous `desktop-hook` command without `--live` still writes to `.whisperstream/desktop-agent-events/` and uses copy and paste. Keep that folder in your local Git exclude or `.gitignore` if you use legacy hooks.
+
+Use current [Codex hooks](https://learn.chatgpt.com/docs/hooks) or [Claude Code hooks](https://code.claude.com/docs/en/hooks). If Claude Code does not support `Interrupt` in your installed version, update it before using that entry. [Windows testing checklist](WINDOWS-TESTING.md)

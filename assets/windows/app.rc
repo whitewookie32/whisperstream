@@ -14,12 +14,12 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "Whisperstream contributors"
       VALUE "FileDescription", "Whisperstream"
-      VALUE "FileVersion", "0.3.3-voice.4"
+      VALUE "FileVersion", "0.3.3-voice.5"
       VALUE "InternalName", "whisperstream.exe"
       VALUE "LegalCopyright", "GPL-3.0-only"
       VALUE "OriginalFilename", "whisperstream.exe"
       VALUE "ProductName", "Whisperstream"
-      VALUE "ProductVersion", "0.3.3-voice.4"
+      VALUE "ProductVersion", "0.3.3-voice.5"
     END
   END
   BLOCK "VarFileInfo"

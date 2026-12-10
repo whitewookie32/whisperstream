@@ -5867,7 +5867,7 @@ dependencies = [
 
 [[package]]
 name = "whisperstream"
-version = "0.3.3-voice.4"
+version = "0.3.3-voice.5"
 dependencies = [
  "anyhow",
  "arboard",
@@ -5889,7 +5889,7 @@ dependencies = [
 
 [[package]]
 name = "whisperstream-core"
-version = "0.3.3-voice.4"
+version = "0.3.3-voice.5"
 dependencies = [
  "anyhow",
  "arboard",
@@ -5918,7 +5918,7 @@ dependencies = [
 
 [[package]]
 name = "whisperstream-setup"
-version = "0.3.3-voice.4"
+version = "0.3.3-voice.5"
 dependencies = [
  "anyhow",
  "embed-resource",
@@ -6623,7 +6623,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.3.3-voice.4"
+version = "0.3.3-voice.5"
 dependencies = [
  "anyhow",
  "png 0.17.16",

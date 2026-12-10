@@ -1,16 +1,16 @@
 {
   "hooks": {
     "UserPromptSubmit": [
-      { "hooks": [{ "type": "command", "command": "whisperstream desktop-hook claude", "timeout": 3 }] }
+      { "hooks": [{ "type": "command", "command": "whisperstream desktop-hook claude --live", "timeout": 3 }] }
     ],
     "Stop": [
-      { "hooks": [{ "type": "command", "command": "whisperstream desktop-hook claude", "timeout": 3 }] }
+      { "hooks": [{ "type": "command", "command": "whisperstream desktop-hook claude --live", "timeout": 65 }] }
     ],
     "StopFailure": [
-      { "hooks": [{ "type": "command", "command": "whisperstream desktop-hook claude", "timeout": 3 }] }
+      { "hooks": [{ "type": "command", "command": "whisperstream desktop-hook claude --live", "timeout": 3 }] }
     ],
     "Interrupt": [
-      { "hooks": [{ "type": "command", "command": "whisperstream desktop-hook claude", "timeout": 3 }] }
+      { "hooks": [{ "type": "command", "command": "whisperstream desktop-hook claude --live", "timeout": 3 }] }
     ]
   }
 }
