@@ -1,6 +1,7 @@
 //! A Whisperstream-owned Pi RPC session. This never attaches to a terminal Pi process.
 
 use std::{
+    ffi::OsStr,
     io::{BufRead, BufReader, BufWriter, Write},
     path::Path,
     process::{Child, Command as ProcessCommand, Stdio},
@@ -40,15 +41,45 @@ pub fn connect(project: &Path, events: Sender<Event>) -> Result<Sender<Command>,
     if !project.is_absolute() || !project.is_dir() {
         return Err("Choose an existing absolute project folder before connecting to Pi.".into());
     }
-    let executable = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-        .map(|dir| dir.join(if cfg!(windows) { "pi.exe" } else { "pi" }))
-        .find(|path| path.is_file())
-        .unwrap_or_else(|| Path::new(if cfg!(windows) { "pi.exe" } else { "pi" }).to_path_buf());
-    let mut process = ProcessCommand::new(executable);
-    process
-        .args(["--mode", "rpc", "--no-session"])
-        .current_dir(project);
+    let executable = find_executable(&std::env::var_os("PATH").unwrap_or_default(), cfg!(windows))
+        .ok_or_else(|| {
+            String::from(
+                "Pi wasn't found on PATH. Install Pi, then restart Whisperstream so it can find Pi.",
+            )
+        })?;
+    let mut process = pi_process(executable, cfg!(windows));
+    process.current_dir(project);
     Ok(connect_with_command(process, events))
+}
+
+fn find_executable(path: &OsStr, windows: bool) -> Option<std::path::PathBuf> {
+    let names: &[&str] = if windows {
+        &["pi.exe", "pi.cmd", "pi.bat"]
+    } else {
+        &["pi"]
+    };
+    std::env::split_paths(path)
+        .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
+        .find(|path| path.is_file())
+}
+
+fn pi_process(executable: std::path::PathBuf, windows: bool) -> ProcessCommand {
+    if windows
+        && executable.extension().is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("cmd") || extension.eq_ignore_ascii_case("bat")
+        })
+    {
+        let mut command = ProcessCommand::new("cmd.exe");
+        command.arg("/D").arg("/S").arg("/C").arg(format!(
+            "\"\"{}\" --mode rpc --no-session\"",
+            executable.display()
+        ));
+        return command;
+    }
+
+    let mut command = ProcessCommand::new(executable);
+    command.args(["--mode", "rpc", "--no-session"]);
+    command
 }
 
 fn connect_with_command(mut process: ProcessCommand, events: Sender<Event>) -> Sender<Command> {
@@ -308,8 +339,25 @@ fn wait_response(
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, Event, connect_with_command};
-    use std::{process::Command as ProcessCommand, sync::mpsc, time::Duration};
+    use super::{Command, Event, connect_with_command, find_executable, pi_process};
+    use std::{
+        ffi::OsStr,
+        fs,
+        process::Command as ProcessCommand,
+        sync::mpsc,
+        time::{Duration, SystemTime, UNIX_EPOCH},
+    };
+
+    #[test]
+    fn windows_finds_npm_pi_cmd_shims() {
+        let root =
+            std::env::temp_dir().join(format!("whisperstream-pi-path-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("pi.cmd"), "@echo off\r\n").unwrap();
+        let found = find_executable(root.as_os_str(), true).unwrap();
+        assert_eq!(found.file_name(), Some(OsStr::new("pi.cmd")));
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn fixture_child() {
@@ -370,5 +418,54 @@ mod tests {
         let (done_tx, done_rx) = mpsc::channel();
         commands.send(Command::Disconnect(done_tx)).unwrap();
         done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+
+    #[test]
+    fn windows_npm_pi_cmd_shim_runs_the_managed_rpc_session() {
+        if !cfg!(windows) {
+            return;
+        }
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("whisperstream pi shim & fixture-{unique}"));
+        fs::create_dir_all(&root).unwrap();
+        let shim = root.join("pi.cmd");
+        let test_exe = std::env::current_exe().unwrap();
+        fs::write(
+            &shim,
+            format!(
+                "@echo off\r\nset WHISPERSTREAM_PI_FIXTURE_CHILD=1\r\n\"{}\" --exact pi::tests::fixture_child --nocapture\r\n",
+                test_exe.display()
+            ),
+        )
+        .unwrap();
+        let executable = find_executable(root.as_os_str(), true).unwrap();
+        assert_eq!(executable, shim);
+        let process = pi_process(executable, true);
+        let (tx, rx) = mpsc::channel();
+        let commands = connect_with_command(process, tx);
+        match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+            Event::Connected { session_id } => assert_eq!(session_id, "fixture-pi-session"),
+            event => panic!("{event:?}"),
+        }
+        commands
+            .send(Command::Send("edited instruction".into()))
+            .unwrap();
+        loop {
+            match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+                Event::Done { reply, .. } => {
+                    assert_eq!(reply.as_deref(), Some("fixture reply"));
+                    break;
+                }
+                Event::Working { .. } => {}
+                event => panic!("{event:?}"),
+            }
+        }
+        let (done_tx, done_rx) = mpsc::channel();
+        commands.send(Command::Disconnect(done_tx)).unwrap();
+        done_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        fs::remove_dir_all(root).unwrap();
     }
 }
