@@ -226,13 +226,15 @@ fn forward_request(discovery: &Path, provider: &str, input: impl Read) -> io::Re
         "codex" => 2,
         _ => return Err(invalid()),
     };
-    let info = read_discovery(discovery)?;
+    // Read the payload before returning when the observer is off, so the provider can finish
+    // writing its JSON without a broken pipe.
     let mut frame = vec![provider];
     input.take(MAX_REQUEST as u64 + 1).read_to_end(&mut frame)?;
     if frame.len() > MAX_REQUEST + 1 {
         return Err(invalid());
     }
     let wait = response_timeout(&object(&frame[1..])?);
+    let info = read_discovery(discovery)?;
 
     let deadline = Instant::now() + ADMISSION_TIMEOUT;
     let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, info.port);
@@ -516,10 +518,22 @@ mod tests {
     }
 
     #[test]
+    fn inactive_hook_consumes_the_payload_before_returning() {
+        let dir = private_tempdir();
+        let path = dir.path().join("bridge.json");
+        let payload = br#"{"hook_event_name":"Stop","session_id":"abc"}"#;
+
+        for provider in ["claude", "codex"] {
+            let mut input = io::Cursor::new(payload);
+            assert_eq!(forward(&path, provider, &mut input), empty());
+            assert_eq!(input.position(), payload.len() as u64);
+        }
+    }
+
+    #[test]
     fn rejects_bad_inputs_and_oversized_replies() {
         let dir = private_tempdir();
         let path = dir.path().join("bridge.json");
-        assert_eq!(forward(&path, "claude", &b"{}"[..]), empty());
         let (sent, received) = mpsc::channel();
         let _bridge = Bridge::start(&path, move |request| {
             sent.send(request.payload).unwrap();
