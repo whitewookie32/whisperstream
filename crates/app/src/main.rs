@@ -269,6 +269,9 @@ pub struct App {
     pub desktop_hook_observing: bool,
     pub desktop_hook_session_edit: TextEdit,
     pub desktop_hook_sessions: Vec<String>,
+    pub desktop_reply_prompt: Option<crate::desktop_hooks::Event>,
+    /// (provider, session ID) of the desktop session a recorded reply draft answers.
+    pub desktop_reply_draft_from: Option<(String, String)>,
     pub speak_agent_replies: bool,
 }
 
@@ -372,6 +375,8 @@ impl App {
             desktop_hook_observing: false,
             desktop_hook_session_edit: TextEdit::new(""),
             desktop_hook_sessions: Vec::new(),
+            desktop_reply_prompt: None,
+            desktop_reply_draft_from: None,
             speak_agent_replies: false,
         };
         app.refresh_models();
