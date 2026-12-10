@@ -1,7 +1,7 @@
-name: Windows 0.3.3-voice.3 prerelease verification
+name: Windows 0.3.3-voice.4 prerelease verification
 on:
   push:
-    branches: [codex/agent-speak-voice]
+    branches: [codex/voice4-integration]
 permissions:
   contents: read
 jobs:
@@ -39,7 +39,7 @@ jobs:
           cargo build --release --locked --no-default-features -p whisperstream-setup --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE) { throw 'Installer build failed' }
           Remove-Item Env:WHISPERSTREAM_PAYLOAD
-          Copy-Item target/x86_64-pc-windows-msvc/release/whisperstream-setup.exe dist/Whisperstream-Setup-0.3.3-voice.3-windows-x64.exe
+          Copy-Item target/x86_64-pc-windows-msvc/release/whisperstream-setup.exe dist/Whisperstream-Setup-0.3.3-voice.4-windows-x64.exe
       - name: Verify executable metadata, command line, install, repair and uninstall
         run: |
           $ErrorActionPreference = 'Stop'
@@ -57,13 +57,13 @@ jobs:
             return $output
           }
           $app = (Resolve-Path target/x86_64-pc-windows-msvc/release/whisperstream.exe).Path
-          $setup = (Resolve-Path dist/Whisperstream-Setup-0.3.3-voice.3-windows-x64.exe).Path
+          $setup = (Resolve-Path dist/Whisperstream-Setup-0.3.3-voice.4-windows-x64.exe).Path
           foreach ($exe in @($app, $setup)) {
             $info = (Get-Item $exe).VersionInfo
-            if ($info.FileVersion -ne '0.3.3-voice.3' -or $info.ProductVersion -ne '0.3.3-voice.3') { throw "Incorrect version: $exe" }
+            if ($info.FileVersion -ne '0.3.3-voice.4' -or $info.ProductVersion -ne '0.3.3-voice.4') { throw "Incorrect version: $exe" }
           }
           $version = Invoke-Checked $app @('--version')
-          if ($version -notmatch '0\.3\.3-voice\.3') { throw "Incorrect CLI version: $version" }
+          if ($version -notmatch '0\.3\.3-voice\.4') { throw "Incorrect CLI version: $version" }
           $helpText = Invoke-Checked $app @('--help')
           if ($helpText -notmatch 'transcribe') { throw 'CLI help is missing commands' }
           $models = Invoke-Checked $app @('models', 'list')
@@ -110,7 +110,7 @@ jobs:
           $hash = (Get-FileHash $app -Algorithm SHA256).Hash
           if ((Get-FileHash $installed -Algorithm SHA256).Hash -ne $hash) { throw 'Installed app differs from payload' }
           $installedVersion = Invoke-Checked $installed @('--version')
-          if ($installedVersion -notmatch '0\.3\.3-voice\.3') { throw 'Installed app failed' }
+          if ($installedVersion -notmatch '0\.3\.3-voice\.4') { throw 'Installed app failed' }
           $null = Invoke-Checked $setup @('--quiet')
           if ((Get-FileHash $installed -Algorithm SHA256).Hash -ne $hash) { throw 'Repaired app differs from payload' }
           $null = Invoke-Checked $setup @('--uninstall', '--quiet')
@@ -131,10 +131,11 @@ jobs:
             $dependencies | Set-Content "validation/$name-dependencies.txt"
             if ($dependencies -match '(?i)(sherpa|onnxruntime|vcruntime|msvcp[0-9])[^\s]*\.dll') { throw 'Unbundled runtime dependency' }
           }
-          $stage = 'target/portable/whisperstream-0.3.3-voice.3-windows-x64'
+          $stage = 'target/portable/whisperstream-0.3.3-voice.4-windows-x64'
           New-Item -ItemType Directory -Force $stage | Out-Null
           Copy-Item target/x86_64-pc-windows-msvc/release/whisperstream.exe $stage
-          Compress-Archive -Path $stage -DestinationPath dist/whisperstream-0.3.3-voice.3-windows-x64.zip
+          Compress-Archive -Path $stage -DestinationPath dist/whisperstream-0.3.3-voice.4-windows-x64.zip
+          Compress-Archive -Path samples/desktop-hooks/* -DestinationPath dist/whisperstream-0.3.3-voice.4-desktop-hooks.zip
           Get-ChildItem dist -File | Sort-Object Name | ForEach-Object {
             "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
           } | Set-Content -Encoding utf8NoBOM dist/SHA256SUMS-windows
@@ -142,7 +143,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: whisperstream-0.3.3-voice.3-windows-x64
+          name: whisperstream-0.3.3-voice.4-windows-x64
           path: |
             dist/*
             validation/*
