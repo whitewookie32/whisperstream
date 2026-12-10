@@ -47,7 +47,7 @@ pub fn connect(project: &Path, events: Sender<Event>) -> Result<Sender<Command>,
                 "Pi wasn't found on PATH. Install Pi, then restart Whisperstream so it can find Pi.",
             )
         })?;
-    let mut process = pi_process(executable, cfg!(windows));
+    let mut process = pi_process(executable);
     process.current_dir(project);
     Ok(connect_with_command(process, events))
 }
@@ -63,20 +63,7 @@ fn find_executable(path: &OsStr, windows: bool) -> Option<std::path::PathBuf> {
         .find(|path| path.is_file())
 }
 
-fn pi_process(executable: std::path::PathBuf, windows: bool) -> ProcessCommand {
-    if windows
-        && executable.extension().is_some_and(|extension| {
-            extension.eq_ignore_ascii_case("cmd") || extension.eq_ignore_ascii_case("bat")
-        })
-    {
-        let mut command = ProcessCommand::new("cmd.exe");
-        command.arg("/D").arg("/S").arg("/C").arg(format!(
-            "\"\"{}\" --mode rpc --no-session\"",
-            executable.display()
-        ));
-        return command;
-    }
-
+fn pi_process(executable: std::path::PathBuf) -> ProcessCommand {
     let mut command = ProcessCommand::new(executable);
     command.args(["--mode", "rpc", "--no-session"]);
     command
@@ -443,7 +430,7 @@ mod tests {
         .unwrap();
         let executable = find_executable(root.as_os_str(), true).unwrap();
         assert_eq!(executable, shim);
-        let process = pi_process(executable, true);
+        let process = pi_process(executable);
         let (tx, rx) = mpsc::channel();
         let commands = connect_with_command(process, tx);
         match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
