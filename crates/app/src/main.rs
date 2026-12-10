@@ -7,11 +7,13 @@
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod agent_speech;
 mod cli;
 mod codex;
 mod claude;
 mod engine;
 mod desktop_hooks;
+mod hook_bridge;
 mod hud;
 mod pi;
 mod orca;
@@ -242,7 +244,7 @@ pub struct App {
     pub last_text: Option<String>,
     /// Voice-dictated text held for review. It is never pasted or sent automatically.
     pub voice_draft: Option<String>,
-    pub voice_draft_from: Option<(String, String)>,
+    pub voice_draft_from: Option<engine::DesktopReplySource>,
     pub reply_draft: Option<TextEdit>,
     pub voice_draft_recording: bool,
     pub speech_muted: bool,
@@ -272,7 +274,8 @@ pub struct App {
     pub desktop_hook_sessions: Vec<String>,
     pub desktop_reply_prompt: Option<crate::desktop_hooks::Event>,
     /// (provider, session ID) of the desktop session a recorded reply draft answers.
-    pub desktop_reply_draft_from: Option<(String, String)>,
+    pub desktop_reply_draft_from: Option<engine::DesktopReplySource>,
+    pub desktop_live_replies: std::collections::HashSet<String>,
     pub speak_agent_replies: bool,
 }
 
@@ -318,6 +321,11 @@ fn config_path() -> PathBuf {
     std::env::var_os("WHISPERSTREAM_CONFIG")
         .map(PathBuf::from)
         .unwrap_or_else(Config::default_path)
+}
+
+fn hook_bridge_path() -> PathBuf {
+    // Keep the relay's discovery file outside project folders and repositories.
+    Config::default_path().with_file_name("agent-speak").join("bridge.json")
 }
 
 impl App {
@@ -379,6 +387,7 @@ impl App {
             desktop_hook_sessions: Vec::new(),
             desktop_reply_prompt: None,
             desktop_reply_draft_from: None,
+            desktop_live_replies: std::collections::HashSet::new(),
             speak_agent_replies: false,
         };
         app.refresh_models();
@@ -585,6 +594,10 @@ impl App {
     }
 
     pub fn prepare_reply(&mut self) {
+        if self.desktop_reply_draft_from.is_some() {
+            self.notice = Some(Notice::Error("Finish or discard the current desktop reply first.".into()));
+            return;
+        }
         let (text, source) = match self.voice_draft.take() {
             Some(text) => (text, self.voice_draft_from.take()),
             None => (self.form.try_text.text.trim().to_string(), None),
@@ -595,7 +608,10 @@ impl App {
         }
         self.reply_draft = Some(TextEdit::new(text));
         self.notice = Some(Notice::Info(match &source {
-            Some((provider, session)) => format!("Review and copy your reply to {provider} session {session}."),
+            Some(source) => format!(
+                "Review your reply to {} session {}.",
+                source.provider, source.session_id
+            ),
             None => "Reply prepared. Choose the destination after reviewing it.".into(),
         }));
         self.desktop_reply_draft_from = source;

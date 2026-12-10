@@ -3,7 +3,7 @@
 //! commands; it reports back through the indicator, the tray icon and the app state. The UI
 //! thread never waits on it.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -20,6 +20,7 @@ use whisperstream_core::{models, paste, stt, tts};
 
 use crate::App;
 use crate::desktop_hooks::{ConversationTurns, Event as DesktopEvent};
+use crate::hook_bridge::{Bridge, Request as HookRequest};
 use crate::hud::{Hud, Phase};
 use crate::tray;
 
@@ -69,6 +70,9 @@ pub enum Cmd {
     ReadDesktopHooks(String, u64),
     StartDesktopHooks(String, String),
     StopDesktopHooks,
+    LiveDesktopHook(u64, HookRequest),
+    SendDesktopReply { record_id: String, text: String },
+    ReleaseDesktopReply(String),
     DesktopHooksRead(String,u64,Result<(u64,Vec<crate::desktop_hooks::Event>),String>),
     /// Record a voice instruction and return a preview without pasting or sending it.
     VoiceDraft,
@@ -116,6 +120,78 @@ fn agent_reply_for_playback(reply: Option<String>, enabled: bool, muted: bool) -
         .then_some(reply)
         .flatten()
         .filter(|text| !text.trim().is_empty())
+}
+
+#[derive(Clone)]
+pub struct DesktopReplySource {
+    pub provider: String,
+    pub session_id: String,
+    pub record_id: String,
+}
+
+impl From<&DesktopEvent> for DesktopReplySource {
+    fn from(event: &DesktopEvent) -> Self {
+        Self {
+            provider: event.provider.clone(),
+            session_id: event.session_id.clone(),
+            record_id: event.record_id.clone(),
+        }
+    }
+}
+
+struct LiveDesktopReply {
+    source: DesktopReplySource,
+    response: oneshot::Sender<serde_json::Value>,
+}
+
+#[derive(Default)]
+struct LiveDesktopReplies(HashMap<String, LiveDesktopReply>);
+
+impl LiveDesktopReplies {
+    fn hold(&mut self, event: &DesktopEvent, response: oneshot::Sender<serde_json::Value>) {
+        self.0.insert(event.record_id.clone(), LiveDesktopReply {
+            source: event.into(),
+            response,
+        });
+    }
+
+    fn release_session(&mut self, event: &DesktopEvent) {
+        self.0.retain(|_, reply| {
+            (reply.source.provider.as_str(), reply.source.session_id.as_str())
+                != (event.provider.as_str(), event.session_id.as_str())
+        });
+    }
+
+    fn active(&mut self) -> HashSet<String> {
+        self.0.retain(|_, reply| !reply.response.is_closed());
+        self.0.keys().cloned().collect()
+    }
+
+    fn submit(&mut self, record_id: &str, text: &str) -> Option<bool> {
+        let reply = self.0.get(record_id)?;
+        let output = crate::agent_speech::stop_reply(&reply.source.provider, text);
+        if output.as_object().is_none_or(|fields| fields.is_empty()) {
+            return None;
+        }
+        self.0.remove(record_id).map(|reply| reply.response.send(output).is_ok())
+    }
+}
+
+fn live_desktop_event(
+    request: &HookRequest,
+    project: Option<&str>,
+    filter: Option<&str>,
+) -> Option<DesktopEvent> {
+    let expected = std::path::Path::new(project?);
+    let event = crate::desktop_hooks::parse(&request.provider, &request.payload).ok()?;
+    if !desktop_session_matches(filter, &event)
+        || request.response.is_closed()
+        || request.payload["stop_hook_active"].as_bool() == Some(true) && event.state == "done"
+    {
+        return None;
+    }
+    let cwd = std::path::Path::new(request.payload["cwd"].as_str()?).canonicalize().ok()?;
+    (cwd == expected).then_some(event)
 }
 
 enum DesktopPlayback {
@@ -221,6 +297,71 @@ mod agent_playback_tests {
         replies.cancel_speech();
         assert!(replies.speech_finished("e2", true).is_none());
         assert!(replies.question("e2").is_none());
+    }
+
+    #[test]
+    fn live_hook_targets_are_single_use_and_expire_independently() {
+        use super::LiveDesktopReplies;
+        use tokio::sync::oneshot;
+
+        let codex = DesktopEvent {
+            record_id: "open-codex".into(),
+            provider: "codex".into(),
+            session_id: "session".into(),
+            turn_id: None,
+            state: "done".into(),
+            reply: Some("Codex reply".into()),
+        };
+        let claude = DesktopEvent {
+            record_id: "open-claude".into(),
+            provider: "claude".into(),
+            ..codex.clone()
+        };
+        let mut routes = LiveDesktopReplies::default();
+        let (first, first_response) = oneshot::channel();
+        let (second, second_response) = oneshot::channel();
+        routes.hold(&codex, first);
+        routes.hold(&claude, second);
+        assert_eq!(routes.submit("stale", "hello"), None);
+        assert_eq!(routes.submit(&codex.record_id, "  "), None);
+        assert_eq!(routes.active().len(), 2);
+        assert_eq!(routes.submit(&codex.record_id, "Review passed"), Some(true));
+        assert_eq!(first_response.blocking_recv().unwrap()["decision"], "block");
+        assert_eq!(routes.submit(&codex.record_id, "duplicate"), None);
+        routes.release_session(&codex);
+        assert!(routes.active().contains(&claude.record_id));
+        drop(second_response);
+        assert!(routes.active().is_empty());
+        assert_eq!(routes.submit(&claude.record_id, "late"), None);
+    }
+
+    #[test]
+    fn live_hook_observes_only_the_chosen_project_and_rejects_stop_reentry() {
+        use super::{HookRequest, live_desktop_event};
+        use serde_json::json;
+        use tokio::sync::oneshot;
+
+        let folder = std::env::temp_dir().canonicalize().unwrap();
+        let project = folder.to_str().unwrap();
+        let (response, _receiver) = oneshot::channel();
+        let mut request = HookRequest {
+            provider: "codex".into(),
+            payload: json!({
+                "cwd": project,
+                "session_id": "current",
+                "turn_id": "turn",
+                "hook_event_name": "Stop",
+                "last_assistant_message": "Done",
+                "stop_hook_active": false
+            }),
+            response,
+        };
+        assert!(live_desktop_event(&request, Some(project), None).is_some());
+        assert!(live_desktop_event(&request, Some(project), Some("another")).is_none());
+        assert!(live_desktop_event(&request, None, None).is_none());
+        assert!(live_desktop_event(&request, Some("another-project"), None).is_none());
+        request.payload["stop_hook_active"] = json!(true);
+        assert!(live_desktop_event(&request, Some(project), None).is_none());
     }
 
     #[test]
@@ -402,6 +543,10 @@ async fn run(
     let mut hook_offsets=HashMap::<String,u64>::new();
     let mut seen_hook_events=std::collections::HashSet::<String>::new();
     let mut desktop_replies = DesktopReplies::default();
+    let mut live_replies = LiveDesktopReplies::default();
+    let mut shown_live_replies = HashSet::new();
+    let mut hook_bridge: Option<Bridge> = None;
+    let mut next_live_record = 0_u64;
     let mut hook_reading: Option<u64>=None;
     let mut hook_observer_generation=0_u64;
     let mut hook_project: Option<String>=None;
@@ -483,7 +628,9 @@ async fn run(
             }
             Cmd::CancelVoiceDraft => {
                 if let Some((mut recorder, capture, _)) = voice_draft.take() {
-                    voice_draft_source = None;
+                    if let Some(source) = voice_draft_source.take() {
+                        live_replies.0.remove(&source.record_id);
+                    }
                     recorder.stop();
                     capture.abort();
                     ui.app.update(|s, _| {
@@ -534,7 +681,14 @@ async fn run(
                     stt::preload(&cfg);
                 }
             }
-            Cmd::Pause(on) => paused = on,
+            Cmd::Pause(on) => {
+                paused = on;
+                if on {
+                    live_replies.0.clear();
+                    desktop_replies.clear();
+                    ui.app.update(|s, _| s.desktop_reply_prompt = None);
+                }
+            }
             Cmd::Speak(text, with) => {
                 if !speech_muted {
                     speech_cancel.store(true, Ordering::Relaxed);
@@ -548,11 +702,17 @@ async fn run(
                     );
                 }
             }
-            Cmd::StopSpeech => speech_cancel.store(true, Ordering::Relaxed),
+            Cmd::StopSpeech => {
+                speech_cancel.store(true, Ordering::Relaxed);
+                if let Some(DesktopPlayback::Speaking(event, _)) = &desktop_replies.current {
+                    live_replies.0.remove(&event.record_id);
+                }
+            }
             Cmd::MuteSpeech(on) => {
                 speech_muted = on;
                 if on {
                     speech_cancel.store(true, Ordering::Relaxed);
+                    live_replies.0.clear();
                     desktop_replies.clear();
                     ui.app.update(|s, _| s.desktop_reply_prompt = None);
                 }
@@ -560,6 +720,7 @@ async fn run(
             Cmd::SpeakAgentReplies(on) => {
                 speak_agent_replies = on;
                 if !on {
+                    live_replies.0.clear();
                     desktop_replies.clear();
                     ui.app.update(|s, _| s.desktop_reply_prompt = None);
                 }
@@ -687,9 +848,21 @@ async fn run(
                 hook_observer_generation+=1;let generation=hook_observer_generation;
                 hook_offsets.insert(key.clone(),crate::desktop_hooks::baseline_offset(&path));hook_project=Some(root.to_string_lossy().into_owned());
                 hook_session=(!session.trim().is_empty()).then_some(session);
+                live_replies.0.clear();
+                drop(hook_bridge.take());
+                let relay_engine = me.clone();
+                let relay_status = match Bridge::start(&crate::hook_bridge_path(), move |request| {
+                    let _ = relay_engine.send(Cmd::LiveDesktopHook(generation, request));
+                }) {
+                    Ok(bridge) => {
+                        hook_bridge = Some(bridge);
+                        "Waiting for new prompts in this project".into()
+                    }
+                    Err(error) => format!("Live hooks unavailable · {error}"),
+                };
                 let running=Arc::new(AtomicBool::new(true));hook_poll=Some(running.clone());let tick=me.clone();let poll_root=root.to_string_lossy().into_owned();
                 std::thread::spawn(move||while running.load(Ordering::Relaxed){std::thread::sleep(Duration::from_secs(2));if !running.load(Ordering::Relaxed){break;}let _=tick.send(Cmd::ReadDesktopHooks(poll_root.clone(),generation));});
-                ui.app.update(|s,_|{s.desktop_hook_observing=true;s.desktop_hook_target=None;s.desktop_reply_prompt=None;s.desktop_hook_sessions.clear();s.desktop_hook_status="Waiting for new prompts in this project".into()});
+                ui.app.update(move |s,_|{s.desktop_hook_observing=true;s.desktop_hook_target=None;s.desktop_reply_prompt=None;s.desktop_hook_sessions.clear();s.desktop_hook_status=relay_status;});
             }
             Cmd::StopDesktopHooks => {
                 if let Some(poll) = hook_poll.take() {
@@ -699,6 +872,8 @@ async fn run(
                 hook_reading = None;
                 hook_project = None;
                 hook_session = None;
+                live_replies.0.clear();
+                drop(hook_bridge.take());
                 desktop_replies.clear();
                 desktop_replies = DesktopReplies::default();
                 ui.app.update(|s, _| {
@@ -976,6 +1151,61 @@ async fn run(
             Cmd::OrcaEvent(epoch,id,result)=>{if orca_reading==Some(epoch){orca_reading=None;}if epoch!=orca_epoch || orca_send_inflight {continue;} match result {Ok((conversation,reply)) if conversation.id==id=>{orca_current_reply=reply.clone().map(|text|(id.clone(),text));ui.app.update(move|s,_|{s.orca_kind=Some(conversation.kind.clone());s.orca_observed_id=Some(conversation.id.clone());s.orca_reply=reply;s.orca_send_locked=false;s.orca_status=format!("{} · {} · {}",conversation.title,conversation.kind,conversation.state);});},Ok(_)=>{orca_current_reply=None;ui.app.update(|s,_|{s.orca_status="Orca returned a different session ID.".into();s.orca_kind=None;s.orca_observed_id=None;s.orca_reply=None;});},Err(error)=>ui.app.update(move|s,_|{s.orca_status=format!("Orca read failed · {error}");s.orca_kind=None;s.orca_observed_id=None;s.orca_reply=None;})}}
             Cmd::OrcaListEvent(result)=>{ui.app.update(move|s,_|match result{Ok(sessions)=>{s.orca_status=format!("{} Orca sessions listed. Choose an ID below.",sessions.len());s.orca_sessions=sessions;},Err(error)=>s.orca_status=format!("Orca list failed · {error}")});}
             Cmd::OrcaSendEvent(id,result)=>{orca_send_inflight=false;ui.app.update(move|s,_|{if s.orca_session_edit.text.trim()==id{match result{Ok((status,reply))=>{s.orca_status=status;s.orca_reply=reply;},Err(error)=>s.orca_status=format!("Orca send status · {error}")}}});}
+            Cmd::LiveDesktopHook(generation, request) => {
+                if generation != hook_observer_generation {
+                    continue;
+                }
+                let Some(mut event) = live_desktop_event(
+                    &request, hook_project.as_deref(), hook_session.as_deref()
+                ) else {
+                    continue;
+                };
+                let timestamp = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos();
+                next_live_record += 1;
+                event.record_id = format!("{timestamp}-live-{next_live_record}");
+                let managed_session = match event.provider.as_str() {
+                    "codex" => codex_thread_id.as_deref(),
+                    "claude" => claude_session_id.as_deref(),
+                    _ => None,
+                };
+                let voice_enabled = speak_agent_replies && !speech_muted && !paused
+                    && managed_session != Some(event.session_id.as_str());
+                let is_completion = desktop_replies.turns.accept(&event);
+                if matches!(event.state.as_str(), "working" | "error" | "interrupted") {
+                    live_replies.release_session(&event);
+                }
+                if is_completion && voice_enabled
+                    && event.reply.as_deref().and_then(crate::agent_speech::spoken_reply).is_some()
+                {
+                    live_replies.hold(&event, request.response);
+                    desktop_replies.queued.push_back(event.clone());
+                } else if event.state == "working" && voice_enabled {
+                    let _ = request.response.send(crate::agent_speech::prompt_context());
+                }
+                ui.app.update(move |s, _| {
+                    if !s.desktop_hook_sessions.contains(&event.session_id) {
+                        s.desktop_hook_sessions.push(event.session_id.clone());
+                    }
+                    s.desktop_hook_status = format!("{} · {}", event.provider, event.state);
+                    s.desktop_hook_target = Some(event);
+                });
+            }
+            Cmd::SendDesktopReply { record_id, text } => {
+                let message = match live_replies.submit(&record_id, &text) {
+                    Some(true) => crate::Notice::Info("Reply handed to the source hook. Check the agent session for its response.".into()),
+                    Some(false) | None if !live_replies.0.contains_key(&record_id) => {
+                        crate::Notice::Error("The reply window closed. Copy your draft into the source session.".into())
+                    }
+                    _ => crate::Notice::Error("Enter a non-empty reply under 8,000 bytes.".into()),
+                };
+                ui.app.update(move |s, _| s.notice = Some(message));
+            }
+            Cmd::ReleaseDesktopReply(record_id) => {
+                live_replies.0.remove(&record_id);
+            }
             Cmd::DesktopHooksRead(key,generation,result) => match result {
                 Err(error) => { if hook_reading==Some(generation) { hook_reading=None; } if generation==hook_observer_generation { ui.app.update(move|s,_|s.desktop_hook_status=format!("Hook read failed · {error}")); } }
                 Ok((_high_water_hint,events)) => {
@@ -995,6 +1225,7 @@ async fn run(
                             && desktop_replies.turns.accept(&event)
                             && speak_agent_replies
                             && !speech_muted
+                            && !paused
                             && managed_session != Some(event.session_id.as_str())
                         {
                             desktop_replies.queued.push_back(event.clone());
@@ -1016,10 +1247,13 @@ async fn run(
                     && let Some(event) = desktop_replies.speech_finished(&record_id, played)
                 {
                     ui.app.update(move |s, _| s.desktop_reply_prompt = Some(event));
+                } else {
+                    live_replies.0.remove(&record_id);
                 }
             }
             Cmd::AnswerDesktopReply { record_id, record: false } => {
                 if desktop_replies.question(&record_id).is_some() {
+                    live_replies.0.remove(&record_id);
                     desktop_replies.current = None;
                     ui.app.update(|s, _| s.desktop_reply_prompt = None);
                 }
@@ -1046,7 +1280,7 @@ async fn run(
                     let Some(event) = desktop_replies.question(&record_id) else {
                         continue;
                     };
-                    Some((event.provider.clone(), event.session_id.clone()))
+                    Some(DesktopReplySource::from(event))
                 } else {
                     None
                 };
@@ -1101,14 +1335,21 @@ async fn run(
                 });
             }
         }
-        let ready = speak_agent_replies && !speech_muted
+        let active_live_replies = live_replies.active();
+        if active_live_replies != shown_live_replies {
+            shown_live_replies = active_live_replies.clone();
+            ui.app.update(move |s, _| s.desktop_live_replies = active_live_replies);
+        }
+        let ready = speak_agent_replies && !speech_muted && !paused
             && matches!(mode, Mode::Idle)
             && voice_draft.is_none() && !voice_draft_transcribing
             && !speech_busy.load(Ordering::Relaxed);
-        if let Some(event) = desktop_replies.next(ready)
-            && let Some(text) = &event.reply
-        {
-            let text = format!("{}\n\nWould you like to respond?", text.trim());
+        while let Some(event) = desktop_replies.next(ready) {
+            let Some(text) = event.reply.as_deref().and_then(crate::agent_speech::spoken_reply) else {
+                live_replies.0.remove(&event.record_id);
+                continue;
+            };
+            let text = format!("{text}\n\nWould you like to respond?");
             let record_id = event.record_id.clone();
             let generation = hook_observer_generation;
             let output = me.clone();
@@ -1118,6 +1359,7 @@ async fn run(
             speak_then(&cfg, text, &ui, speech_cancel.clone(), speech_busy.clone(), move |played| {
                 let _ = output.send(Cmd::DesktopVoiceFinished(generation, record_id, played));
             });
+            break;
         }
     }
 }
@@ -1140,7 +1382,7 @@ fn finish_voice_draft(
     cfg: Config,
     me: mpsc::UnboundedSender<Cmd>,
     ui: Ui,
-    source: Option<(String, String)>,
+    source: Option<DesktopReplySource>,
 ) {
     recorder.stop();
     tokio::spawn(async move {
@@ -1159,8 +1401,14 @@ fn finish_voice_draft(
         };
         match result {
             Ok(text) if !text.trim().is_empty() => ui.app.update(move |s, _| {
-                s.voice_draft_from = source;
-                s.voice_draft = Some(text.trim().to_string());
+                let text = text.trim().to_string();
+                if source.is_some() && s.reply_draft.is_none() {
+                    s.desktop_reply_draft_from = source;
+                    s.reply_draft = Some(rune::TextEdit::new(text));
+                } else {
+                    s.voice_draft_from = source;
+                    s.voice_draft = Some(text);
+                }
                 s.voice_draft_recording = false;
                 s.notice = Some(crate::Notice::Info(
                     "Voice draft ready. Review it before sending.".into(),

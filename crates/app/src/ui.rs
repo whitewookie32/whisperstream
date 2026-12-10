@@ -960,9 +960,15 @@ fn voice(s: &App, k: &Kit, hair: f32) -> El {
     }
     let desktop_origin = s.desktop_reply_draft_from.clone();
     if let Some(draft) = &s.reply_draft {
-        if let Some((provider, session)) = &desktop_origin {
+        if let Some(source) = &desktop_origin {
+            let available = s.desktop_live_replies.contains(&source.record_id);
+            let next = if available {
+                "Review your draft before sending."
+            } else {
+                "Copy and paste your draft into that session."
+            };
             reply = reply.child(
-                text(format!("Reply to desktop {provider} session {session} · review, copy, then paste it into that session yourself"))
+                text(format!("Reply to {} session {} · {next}", source.provider, source.session_id))
                     .key("desktop-reply-source")
                     .font(k.ty.ui)
                     .color(k.c.text_base),
@@ -1009,12 +1015,35 @@ fn voice(s: &App, k: &Kit, hair: f32) -> El {
                             .variant(ButtonVariant::Ghost)
                             .on_press(|s: &mut App| {
                                 s.reply_draft = None;
-                                s.desktop_reply_draft_from = None;
+                                if let Some(source) = s.desktop_reply_draft_from.take() {
+                                    s.engine.send(crate::engine::Cmd::ReleaseDesktopReply(source.record_id));
+                                }
                             })
                             .build(k)
                             .key("discard-reply"),
                     ),
             );
+        if let Some(source) = &desktop_origin
+            && s.desktop_live_replies.contains(&source.record_id)
+        {
+            let record_id = source.record_id.clone();
+            reply = reply.child(
+                Button::new("Send reply to source session")
+                    .variant(ButtonVariant::Neutral)
+                    .on_press(move |s: &mut App| {
+                        let current = s.desktop_reply_draft_from.as_ref()
+                            .is_some_and(|source| source.record_id == record_id);
+                        if current && let Some(text) = s.reply_draft.as_ref().and_then(crate::reply_text) {
+                            s.engine.send(crate::engine::Cmd::SendDesktopReply {
+                                record_id: record_id.clone(),
+                                text,
+                            });
+                        }
+                    })
+                    .build(k)
+                    .key("send-desktop-reply"),
+            );
+        }
         if s.codex_thread_id.is_some() && desktop_origin.is_none() {
             reply = reply.child(
                 Button::new("Send draft to this Codex thread")

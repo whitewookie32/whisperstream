@@ -64,7 +64,12 @@ enum Cmd {
         action: ConfigCmd,
     },
     /// Receive one documented Codex or Claude project hook event from standard input.
-    DesktopHook { hook_provider: String },
+    DesktopHook {
+        hook_provider: String,
+        /// Connect to the active desktop observer and return a provider hook response.
+        #[arg(long)]
+        live: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -118,9 +123,14 @@ pub const COMMANDS: &[&str] = &["dictate", "transcribe", "speak", "models", "con
 
 pub fn main() -> Result<()> {
     let cli = Cli::parse();
-    if let Cmd::DesktopHook { hook_provider } = &cli.cmd {
-        let mut input=std::io::stdin().lock();
-        return crate::desktop_hooks::receive(hook_provider,&mut input).map_err(anyhow::Error::msg);
+    if let Cmd::DesktopHook { hook_provider, live } = &cli.cmd {
+        let input = std::io::stdin().lock();
+        if *live {
+            let response = crate::hook_bridge::forward(&crate::hook_bridge_path(), hook_provider, input);
+            println!("{response}");
+            return Ok(());
+        }
+        return crate::desktop_hooks::receive(hook_provider, input).map_err(anyhow::Error::msg);
     }
     let path = cli.config.clone().unwrap_or_else(Config::default_path);
     let mut cfg = Config::load(&path)?;
@@ -145,7 +155,7 @@ mod parser_tests {
     fn desktop_hook_provider_does_not_shadow_global_stt_provider() {
         let cli=Cli::try_parse_from(["whisperstream","--provider","fish","desktop-hook","codex"]).unwrap();
         assert_eq!(cli.provider,Some(SttProvider::Fish));
-        assert!(matches!(cli.cmd,Cmd::DesktopHook{hook_provider} if hook_provider=="codex"));
+        assert!(matches!(cli.cmd,Cmd::DesktopHook{hook_provider, live: false} if hook_provider=="codex"));
         assert!(Cli::try_parse_from(["whisperstream","--provider","openai","desktop-hook","claude"]).is_ok());
     }
 
