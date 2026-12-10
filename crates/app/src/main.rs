@@ -577,21 +577,6 @@ impl App {
         ));
     }
 
-    pub fn accept_voice_draft(&mut self) {
-        let Some(text) = self.voice_draft.take() else {
-            return;
-        };
-        self.reply_draft = Some(TextEdit::new(text));
-        self.notice = Some(Notice::Info(
-            "Draft copied into the reply editor. Review it before sending.".into(),
-        ));
-    }
-
-    pub fn discard_voice_draft(&mut self) {
-        self.voice_draft = None;
-        self.notice = Some(Notice::Info("Voice draft discarded.".into()));
-    }
-
     pub fn prepare_reply(&mut self) {
         let text = self
             .voice_draft
