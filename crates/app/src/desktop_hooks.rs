@@ -3,6 +3,7 @@
 
 use serde_json::{Value, json};
 use std::{
+    collections::{HashMap, HashSet},
     fs::{self, OpenOptions},
     io::Read,
     path::{Path, PathBuf},
@@ -16,6 +17,123 @@ pub struct Event {
     pub turn_id: Option<String>,
     pub state: String,
     pub reply: Option<String>,
+}
+
+/// Tracks prompts observed since desktop reply playback began.
+#[derive(Default)]
+pub struct ConversationTurns {
+    sessions: HashMap<(String, String), SessionTurns>,
+}
+
+#[derive(Default)]
+struct SessionTurns {
+    pending: HashMap<String, Option<u128>>,
+    closed: HashSet<String>,
+    anonymous: Option<PendingPrompt>,
+    anonymous_records: HashSet<String>,
+}
+
+struct PendingPrompt {
+    started: Option<u128>,
+}
+
+impl ConversationTurns {
+    pub fn accept(&mut self, event: &Event) -> bool {
+        if !matches!(event.provider.as_str(), "codex" | "claude")
+            || event.session_id.trim().is_empty()
+        {
+            return false;
+        }
+
+        let turn_id = event.turn_id.as_deref().filter(|id| !id.trim().is_empty());
+        let session = self
+            .sessions
+            .entry((event.provider.clone(), event.session_id.clone()))
+            .or_default();
+        if turn_id.is_none()
+            && !event.record_id.is_empty()
+            && !session.anonymous_records.insert(event.record_id.clone())
+        {
+            return false;
+        }
+
+        let timestamp = event
+            .record_id
+            .split_once('-')
+            .and_then(|(timestamp, _)| timestamp.parse::<u128>().ok());
+        match event.state.as_str() {
+            "working" => {
+                if let Some(id) = turn_id {
+                    if !session.closed.contains(id) {
+                        session.pending.entry(id.into()).or_insert(timestamp);
+                    }
+                } else if !session
+                    .anonymous
+                    .as_ref()
+                    .is_some_and(|prompt| occurred_after(prompt.started, timestamp))
+                {
+                    session.anonymous = Some(PendingPrompt { started: timestamp });
+                }
+                false
+            }
+            "done" | "error" | "interrupted" => {
+                let matched = session.finish(turn_id, timestamp);
+                matched
+                    && event.state == "done"
+                    && event
+                        .reply
+                        .as_deref()
+                        .is_some_and(|reply| !reply.trim().is_empty())
+            }
+            _ => false,
+        }
+    }
+}
+
+fn occurred_after(first: Option<u128>, second: Option<u128>) -> bool {
+    first
+        .zip(second)
+        .is_some_and(|(first, second)| first > second)
+}
+
+impl SessionTurns {
+    fn finish(&mut self, turn_id: Option<&str>, timestamp: Option<u128>) -> bool {
+        if let Some(id) = turn_id {
+            if !self.closed.insert(id.into()) {
+                return false;
+            }
+            if self.pending.remove(id).is_some() {
+                return true;
+            }
+        }
+
+        // An event missing an ID can consume a prompt only when there is a single candidate.
+        // File timestamps help when an older terminal record becomes visible after a newer prompt.
+        let anonymous_matches = self
+            .anonymous
+            .as_ref()
+            .is_some_and(|prompt| !occurred_after(prompt.started, timestamp));
+        let mut pending = self
+            .pending
+            .iter()
+            .filter(|(_, started)| !occurred_after(**started, timestamp));
+        let first = pending.next();
+        if anonymous_matches && first.is_none() {
+            self.anonymous = None;
+            return true;
+        }
+        if turn_id.is_none()
+            && !anonymous_matches
+            && let Some((id, _)) = first
+            && pending.next().is_none()
+        {
+            let id = id.clone();
+            self.pending.remove(&id);
+            self.closed.insert(id);
+            return true;
+        }
+        false
+    }
 }
 
 pub fn receive(provider: &str, mut input: impl Read) -> Result<(), String> {
@@ -60,13 +178,13 @@ pub fn parse(provider: &str, payload: &Value) -> Result<Event, String> {
     let state = match (provider, name) {
         ("codex", "UserPromptSubmit") | ("claude", "UserPromptSubmit") => "working",
         ("codex", "Stop") | ("claude", "Stop") => "done",
-        ("codex", "Interrupt") => "interrupted",
+        ("codex", "Interrupt") | ("claude", "Interrupt") => "interrupted",
         ("claude", "StopFailure") => "error",
         _ => return Err("This hook event is outside the supported lifecycle sample.".into()),
     };
     let session_id = payload["session_id"]
         .as_str()
-        .filter(|id| !id.is_empty())
+        .filter(|id| !id.trim().is_empty())
         .ok_or("Hook event has no stable session ID.")?
         .to_string();
     let turn_id = payload[if provider == "codex" {
@@ -75,8 +193,9 @@ pub fn parse(provider: &str, payload: &Value) -> Result<Event, String> {
         "prompt_id"
     }]
     .as_str()
+    .filter(|id| !id.trim().is_empty())
     .map(str::to_owned);
-    let reply = if state == "done" || state == "error" {
+    let reply = if state == "done" {
         payload["last_assistant_message"]
             .as_str()
             .filter(|s| !s.trim().is_empty())
@@ -141,6 +260,134 @@ pub fn read_new(path: &Path, offset: u64) -> Result<(u64, Vec<Event>), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn event(
+        timestamp: u64,
+        provider: &str,
+        session: &str,
+        turn: Option<&str>,
+        state: &str,
+        reply: Option<&str>,
+    ) -> Event {
+        Event {
+            record_id: format!("{timestamp}-1-0.json"),
+            provider: provider.into(),
+            session_id: session.into(),
+            turn_id: turn.map(str::to_owned),
+            state: state.into(),
+            reply: reply.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn tracks_interleaved_turns_by_provider_and_session() {
+        let mut turns = ConversationTurns::default();
+        let keys = [
+            ("codex", "shared", "first"),
+            ("codex", "shared", "second"),
+            ("codex", "other", "first"),
+            ("claude", "shared", "first"),
+        ];
+        for (index, (provider, session, turn)) in keys.into_iter().enumerate() {
+            assert!(!turns.accept(&event(
+                index as u64 + 1,
+                provider,
+                session,
+                Some(turn),
+                "working",
+                None
+            )));
+        }
+        for (index, (provider, session, turn)) in keys.into_iter().rev().enumerate() {
+            assert!(turns.accept(&event(
+                index as u64 + 5,
+                provider,
+                session,
+                Some(turn),
+                "done",
+                Some("reply")
+            )));
+        }
+    }
+
+    #[test]
+    fn historical_mismatched_and_replayed_stops_do_not_arm_playback() {
+        let mut turns = ConversationTurns::default();
+        let codex = |time, session, turn, state| {
+            event(time, "codex", session, Some(turn), state, Some("reply"))
+        };
+        assert!(!turns.accept(&codex(1, "s", "old", "done")));
+        assert!(!turns.accept(&codex(2, "s", "current", "working")));
+        assert!(!turns.accept(&codex(3, "other", "current", "done")));
+        assert!(!turns.accept(&codex(4, "s", "old", "working")));
+        assert!(!turns.accept(&codex(5, "s", "old", "done")));
+        assert!(turns.accept(&codex(6, "s", "current", "done")));
+        assert!(!turns.accept(&codex(7, "s", "current", "working")));
+        assert!(!turns.accept(&codex(8, "s", "current", "done")));
+    }
+
+    #[test]
+    fn failure_interruption_and_blank_stops_close_their_turn() {
+        let mut turns = ConversationTurns::default();
+        for (index, (state, reply)) in [
+            ("error", "API error"),
+            ("interrupted", "partial"),
+            ("done", " \n "),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let turn = format!("turn-{index}");
+            let time = (index as u64) * 3;
+            assert!(!turns.accept(&event(time, "claude", "s", Some(&turn), "working", None)));
+            assert!(!turns.accept(&event(
+                time + 1,
+                "claude",
+                "s",
+                Some(&turn),
+                state,
+                Some(reply)
+            )));
+            assert!(!turns.accept(&event(
+                time + 2,
+                "claude",
+                "s",
+                Some(&turn),
+                "done",
+                Some("late reply")
+            )));
+        }
+    }
+
+    #[test]
+    fn missing_turn_ids_fall_back_to_a_single_pending_prompt_in_the_same_session() {
+        let mut turns = ConversationTurns::default();
+        let claude =
+            |time, session, turn, state| event(time, "claude", session, turn, state, Some("reply"));
+        assert!(!turns.accept(&claude(1, "s", None, "done")));
+        assert!(!turns.accept(&claude(2, "s", None, "working")));
+        assert!(!turns.accept(&claude(3, "other", None, "done")));
+        assert!(!turns.accept(&claude(1, "s", None, "done")));
+        assert!(turns.accept(&claude(4, "s", Some("identified-stop"), "done")));
+        assert!(!turns.accept(&claude(5, "s", Some("identified-prompt"), "working")));
+        assert!(turns.accept(&claude(6, "s", None, "done")));
+        assert!(!turns.accept(&claude(7, "s", None, "working")));
+        assert!(!turns.accept(&claude(6, "s", None, "done")));
+        assert!(turns.accept(&claude(8, "s", None, "done")));
+    }
+
+    #[test]
+    fn unidentified_terminal_events_preserve_concurrent_identified_turns() {
+        let mut turns = ConversationTurns::default();
+        let claude = |time, turn, state| event(time, "claude", "s", turn, state, Some("reply"));
+        assert!(!turns.accept(&claude(1, Some("first"), "working")));
+        assert!(!turns.accept(&claude(3, Some("second"), "working")));
+        assert!(!turns.accept(&claude(4, None, "done")));
+        assert!(!turns.accept(&claude(2, None, "interrupted")));
+        assert!(!turns.accept(&claude(5, Some("first"), "done")));
+        assert!(turns.accept(&claude(6, Some("second"), "done")));
+    }
+
     #[test]
     fn provider_session_and_turn_are_preserved_without_transcript_access() {
         let codex = json!({"hook_event_name":"Stop","cwd":"/tmp","session_id":"codex-1","turn_id":"turn-9","last_assistant_message":"final"});
@@ -157,7 +404,24 @@ mod tests {
             }
         );
         let claude = json!({"hook_event_name":"StopFailure","cwd":"/tmp","session_id":"claude-2","prompt_id":"prompt-4","last_assistant_message":"API error"});
-        assert_eq!(parse("claude", &claude).unwrap().state, "error");
+        let failure = parse("claude", &claude).unwrap();
+        assert_eq!(failure.state, "error");
+        assert_eq!(failure.reply, None);
+        let interruption = parse(
+            "claude",
+            &json!({"hook_event_name":"Interrupt","session_id":"claude-2","source":"user","reason":"stop"}),
+        )
+        .unwrap();
+        assert_eq!(interruption.state, "interrupted");
+        assert_eq!(interruption.turn_id, None);
+        let prompt = parse(
+            "codex",
+            &json!({"hook_event_name":"UserPromptSubmit","session_id":"codex-1","turn_id":"turn-9","prompt":"private text","last_assistant_message":"ignored"}),
+        )
+        .unwrap();
+        assert_eq!(prompt.state, "working");
+        assert_eq!(prompt.turn_id.as_deref(), Some("turn-9"));
+        assert_eq!(prompt.reply, None);
         assert!(
             parse(
                 "claude",
