@@ -242,6 +242,7 @@ pub struct App {
     pub last_text: Option<String>,
     /// Voice-dictated text held for review. It is never pasted or sent automatically.
     pub voice_draft: Option<String>,
+    pub voice_draft_from: Option<(String, String)>,
     pub reply_draft: Option<TextEdit>,
     pub voice_draft_recording: bool,
     pub speech_muted: bool,
@@ -348,6 +349,7 @@ impl App {
             notice,
             last_text: None,
             voice_draft: None,
+            voice_draft_from: None,
             reply_draft: None,
             voice_draft_recording: false,
             speech_muted: false,
@@ -583,18 +585,20 @@ impl App {
     }
 
     pub fn prepare_reply(&mut self) {
-        let text = self
-            .voice_draft
-            .take()
-            .unwrap_or_else(|| self.form.try_text.text.trim().to_string());
+        let (text, source) = match self.voice_draft.take() {
+            Some(text) => (text, self.voice_draft_from.take()),
+            None => (self.form.try_text.text.trim().to_string(), None),
+        };
         if text.is_empty() {
             self.notice = Some(Notice::Error("Record or enter a reply first.".into()));
             return;
         }
         self.reply_draft = Some(TextEdit::new(text));
-        self.notice = Some(Notice::Info(
-            "Reply prepared for manual handoff. No verified session is connected.".into(),
-        ));
+        self.notice = Some(Notice::Info(match &source {
+            Some((provider, session)) => format!("Review and copy your reply to {provider} session {session}."),
+            None => "Reply prepared. Choose the destination after reviewing it.".into(),
+        }));
+        self.desktop_reply_draft_from = source;
     }
 
     pub fn save_key(&mut self, service: Service) {

@@ -3,7 +3,7 @@
 //! commands; it reports back through the indicator, the tray icon and the app state. The UI
 //! thread never waits on it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -19,6 +19,7 @@ use whisperstream_core::hold::Chord;
 use whisperstream_core::{models, paste, stt, tts};
 
 use crate::App;
+use crate::desktop_hooks::{ConversationTurns, Event as DesktopEvent};
 use crate::hud::{Hud, Phase};
 use crate::tray;
 
@@ -71,6 +72,9 @@ pub enum Cmd {
     DesktopHooksRead(String,u64,Result<(u64,Vec<crate::desktop_hooks::Event>),String>),
     /// Record a voice instruction and return a preview without pasting or sending it.
     VoiceDraft,
+    DesktopVoiceFinished(u64, String, bool),
+    AnswerDesktopReply { record_id: String, record: bool },
+    VoiceDraftFinished,
     FinishVoiceDraft,
     CancelVoiceDraft,
     PrepareReply(String),
@@ -114,8 +118,62 @@ fn agent_reply_for_playback(reply: Option<String>, enabled: bool, muted: bool) -
         .filter(|text| !text.trim().is_empty())
 }
 
-fn hook_event_matches(event: &crate::desktop_hooks::Event, event_generation:u64, active_generation:u64, project:&str, active_project:Option<&str>, session:Option<&str>) -> bool {
-    event_generation==active_generation && active_project==Some(project) && session==Some(event.session_id.as_str()) && event.state=="done" && event.reply.as_ref().is_some_and(|text|!text.trim().is_empty())
+enum DesktopPlayback {
+    Speaking(DesktopEvent, Arc<AtomicBool>),
+    Asking(DesktopEvent),
+}
+
+#[derive(Default)]
+struct DesktopReplies {
+    turns: ConversationTurns,
+    queued: VecDeque<DesktopEvent>,
+    current: Option<DesktopPlayback>,
+}
+
+impl DesktopReplies {
+    fn clear(&mut self) {
+        self.cancel_speech();
+        self.current = None;
+        self.queued.clear();
+    }
+
+    fn cancel_speech(&self) {
+        if let Some(DesktopPlayback::Speaking(_, cancel)) = &self.current {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn question(&self, record_id: &str) -> Option<&DesktopEvent> {
+        match &self.current {
+            Some(DesktopPlayback::Asking(event)) if event.record_id == record_id => Some(event),
+            _ => None,
+        }
+    }
+
+    fn speech_finished(&mut self, record_id: &str, played: bool) -> Option<DesktopEvent> {
+        if !matches!(&self.current, Some(DesktopPlayback::Speaking(event, _)) if event.record_id == record_id) {
+            return None;
+        }
+        if let Some(DesktopPlayback::Speaking(event, cancel)) = self.current.take()
+            && played && !cancel.load(Ordering::Relaxed)
+        {
+            self.current = Some(DesktopPlayback::Asking(event.clone()));
+            return Some(event);
+        }
+        None
+    }
+
+    fn next(&mut self, ready: bool) -> Option<DesktopEvent> {
+        if ready && self.current.is_none() {
+            self.queued.pop_front()
+        } else {
+            None
+        }
+    }
+}
+
+fn desktop_session_matches(filter: Option<&str>, event: &DesktopEvent) -> bool {
+    filter.is_none_or(|id| id == event.session_id)
 }
 
 fn orca_snapshot_is_current(current:Option<&(String,String)>, id:&str, visible_text:&str)->bool {
@@ -124,7 +182,8 @@ fn orca_snapshot_is_current(current:Option<&(String,String)>, id:&str, visible_t
 
 #[cfg(test)]
 mod agent_playback_tests {
-    use super::{agent_reply_for_playback,hook_event_matches,orca_snapshot_is_current};
+    use super::{DesktopEvent, DesktopPlayback, DesktopReplies, agent_reply_for_playback,
+        desktop_session_matches, orca_snapshot_is_current};
 
     #[test]
     fn final_replies_are_dispatched_only_after_explicit_voice_opt_in() {
@@ -137,13 +196,33 @@ mod agent_playback_tests {
         );
     }
     #[test]
-    fn desktop_reply_dispatch_requires_current_run_project_and_selected_session() {
-        let event=crate::desktop_hooks::Event{record_id:"e1".into(),provider:"codex".into(),session_id:"s1".into(),turn_id:Some("t1".into()),state:"done".into(),reply:Some("synthetic final".into())};
-        assert!(hook_event_matches(&event,4,4,"/project",Some("/project"),Some("s1")));
-        assert!(!hook_event_matches(&event,3,4,"/project",Some("/project"),Some("s1")));
-        assert!(!hook_event_matches(&event,4,4,"/old",Some("/project"),Some("s1")));
-        assert!(!hook_event_matches(&event,4,4,"/project",Some("/project"),Some("s2")));
+    fn desktop_replies_queue_across_sessions_and_only_the_current_reply_can_be_answered() {
+        let first = DesktopEvent { record_id: "e1".into(), provider: "codex".into(),
+            session_id: "s1".into(), turn_id: Some("t1".into()), state: "done".into(),
+            reply: Some("first".into()) };
+        let second = DesktopEvent { record_id: "e2".into(), session_id: "s2".into(), ..first.clone() };
+        assert!(desktop_session_matches(None, &first));
+        assert!(desktop_session_matches(None, &second));
+        assert!(!desktop_session_matches(Some("s1"), &second));
+        let mut replies = DesktopReplies::default();
+        replies.queued.extend([first.clone(), second.clone()]);
+        assert!(replies.next(false).is_none());
+        assert_eq!(replies.next(true), Some(first.clone()));
+        replies.current = Some(DesktopPlayback::Speaking(first.clone(), Default::default()));
+        assert!(replies.question("e1").is_none());
+        assert!(replies.speech_finished("e2", true).is_none());
+        assert_eq!(replies.speech_finished("e1", true), Some(first));
+        assert!(replies.question("e1").is_some());
+        assert!(replies.question("e2").is_none());
+        assert!(replies.next(true).is_none());
+        replies.current = None;
+        assert_eq!(replies.next(true), Some(second.clone()));
+        replies.current = Some(DesktopPlayback::Speaking(second, Default::default()));
+        replies.cancel_speech();
+        assert!(replies.speech_finished("e2", true).is_none());
+        assert!(replies.question("e2").is_none());
     }
+
     #[test]
     fn orca_playback_rejects_a_newer_snapshot_or_different_session() {
         let current=("session-1".to_owned(),"new reply".to_owned());
@@ -322,7 +401,7 @@ async fn run(
     let mut next_claude_generation = 1_u64;
     let mut hook_offsets=HashMap::<String,u64>::new();
     let mut seen_hook_events=std::collections::HashSet::<String>::new();
-    let mut announced_hook_turns=std::collections::HashSet::<String>::new();
+    let mut desktop_replies = DesktopReplies::default();
     let mut hook_reading: Option<u64>=None;
     let mut hook_observer_generation=0_u64;
     let mut hook_project: Option<String>=None;
@@ -334,6 +413,9 @@ async fn run(
     let mut orca_monitor: Option<Arc<AtomicBool>>=None;
     let mut orca_current_reply: Option<(String,String)>=None;
     let mut voice_draft: Option<(Recorder, tokio::task::JoinHandle<Vec<i16>>, u32)> = None;
+    let mut voice_draft_source = None;
+    let mut voice_draft_transcribing = false;
+    let mut speech_busy = Arc::new(AtomicBool::new(false));
     let mut downloads: HashMap<&'static str, Arc<AtomicBool>> = HashMap::new();
     stt::preload(&cfg);
     while let Some(cmd) = rx.recv().await {
@@ -343,6 +425,7 @@ async fn run(
                     HotkeyAction::FinishVoiceDraft => {
                         if let Some((recorder, capture, sample_rate)) = voice_draft.take() {
                             ui.app.update(|s, _| s.voice_draft_recording = false);
+                            voice_draft_transcribing = true;
                             finish_voice_draft(
                                 recorder,
                                 capture,
@@ -350,6 +433,7 @@ async fn run(
                                 cfg.clone(),
                                 me.clone(),
                                 ui.clone(),
+                                voice_draft_source.take(),
                             );
                         }
                         continue;
@@ -358,7 +442,11 @@ async fn run(
                 }
                 mode = match mode {
                     Mode::Idle if paused => Mode::Idle,
-                    Mode::Idle => start(&cfg, &me, &ui),
+                    Mode::Idle if voice_draft_transcribing => Mode::Idle,
+                    Mode::Idle => {
+                        speech_cancel.store(true, Ordering::Relaxed);
+                        start(&cfg, &me, &ui)
+                    }
                     recording @ Mode::Recording { .. } => stop(recording, &ui),
                     Mode::Busy => Mode::Busy,
                 }
@@ -376,21 +464,12 @@ async fn run(
                 if matches!(mode, Mode::Busy) {
                     mode = Mode::Idle;
                 }
-                if let Some((recorder, capture, sample_rate)) = voice_draft.take() {
-                    finish_voice_draft(
-                        recorder,
-                        capture,
-                        sample_rate,
-                        cfg.clone(),
-                        me.clone(),
-                        ui.clone(),
-                    );
-                }
-                ui.app.update(|s, _| s.voice_draft_recording = false);
             }
+            Cmd::VoiceDraftFinished => voice_draft_transcribing = false,
             Cmd::FinishVoiceDraft => {
                 if let Some((recorder, capture, sample_rate)) = voice_draft.take() {
                     ui.app.update(|s, _| s.voice_draft_recording = false);
+                    voice_draft_transcribing = true;
                     finish_voice_draft(
                         recorder,
                         capture,
@@ -398,11 +477,13 @@ async fn run(
                         cfg.clone(),
                         me.clone(),
                         ui.clone(),
+                        voice_draft_source.take(),
                     );
                 }
             }
             Cmd::CancelVoiceDraft => {
                 if let Some((mut recorder, capture, _)) = voice_draft.take() {
+                    voice_draft_source = None;
                     recorder.stop();
                     capture.abort();
                     ui.app.update(|s, _| {
@@ -463,6 +544,7 @@ async fn run(
                         text,
                         &ui,
                         speech_cancel.clone(),
+                        &mut speech_busy,
                     );
                 }
             }
@@ -471,9 +553,17 @@ async fn run(
                 speech_muted = on;
                 if on {
                     speech_cancel.store(true, Ordering::Relaxed);
+                    desktop_replies.clear();
+                    ui.app.update(|s, _| s.desktop_reply_prompt = None);
                 }
             }
-            Cmd::SpeakAgentReplies(on) => speak_agent_replies = on,
+            Cmd::SpeakAgentReplies(on) => {
+                speak_agent_replies = on;
+                if !on {
+                    desktop_replies.clear();
+                    ui.app.update(|s, _| s.desktop_reply_prompt = None);
+                }
+            }
             Cmd::ConnectCodex(project) => {
                 if codex_tx.is_some() || codex_connecting || project.trim().is_empty() {
                     continue;
@@ -582,7 +672,7 @@ async fn run(
             Cmd::StartOrcaMonitor(id)=>{if orca_send_inflight || id.trim().is_empty(){continue;}if let Some(p)=orca_monitor.take(){p.store(false,Ordering::Relaxed);}orca_epoch+=1;let epoch=orca_epoch;orca_reading=Some(epoch);let on=Arc::new(AtomicBool::new(true));orca_monitor=Some(on.clone());let tx=me.clone();let target=id.clone();std::thread::spawn(move||while on.load(Ordering::Relaxed){std::thread::sleep(Duration::from_secs(5));if on.load(Ordering::Relaxed){let _=tx.send(Cmd::PollOrca(target.clone(),epoch));}});let tx=me.clone();std::thread::spawn(move||{let result=crate::orca::read(&id);let _=tx.send(Cmd::OrcaEvent(epoch,id,result));});ui.app.update(|s,_|s.orca_status="Monitoring selected Orca session history · 5-second reads".into());}
             Cmd::StopOrcaMonitor=>{if let Some(p)=orca_monitor.take(){p.store(false,Ordering::Relaxed);}orca_epoch+=1;orca_reading=None;ui.app.update(|s,_|s.orca_status="Orca monitoring stopped".into());}
             Cmd::PollOrca(id,epoch)=>{if epoch!=orca_epoch || orca_send_inflight || orca_reading.is_some(){continue;}orca_reading=Some(epoch);let tx=me.clone();std::thread::spawn(move||{let result=crate::orca::read(&id);let _=tx.send(Cmd::OrcaEvent(epoch,id,result));});}
-            Cmd::PlayOrcaHistory(id,visible_text)=>{if orca_snapshot_is_current(orca_current_reply.as_ref(),&id,&visible_text){if let Some(text)=agent_reply_for_playback(Some(visible_text),speak_agent_replies,speech_muted){speech_cancel.store(true,Ordering::Relaxed);speech_cancel=Arc::new(AtomicBool::new(false));speak(&cfg,text,&ui,speech_cancel.clone());}}}
+            Cmd::PlayOrcaHistory(id,visible_text)=>{if orca_snapshot_is_current(orca_current_reply.as_ref(),&id,&visible_text){if let Some(text)=agent_reply_for_playback(Some(visible_text),speak_agent_replies,speech_muted){speech_cancel.store(true,Ordering::Relaxed);speech_cancel=Arc::new(AtomicBool::new(false));speak(&cfg,text,&ui,speech_cancel.clone(), &mut speech_busy);}}}
             Cmd::ListOrca=>{let me=me.clone();std::thread::spawn(move||{let _=me.send(Cmd::OrcaListEvent(crate::orca::list()));});ui.app.update(|s,_|s.orca_status="Listing Orca sessions…".into());}
             Cmd::SendOrca(id,text)=>{if orca_send_inflight {continue;} if let Some(p)=orca_monitor.take(){p.store(false,Ordering::Relaxed);} orca_epoch+=1;orca_send_inflight=true;let me=me.clone();std::thread::spawn(move||{let result=crate::orca::send(&id,&text);let _=me.send(Cmd::OrcaSendEvent(id,result));});ui.app.update(|s,_|{s.orca_send_locked=true;s.orca_status="Sending to the selected Orca chat; inspect the conversation before any later send.".into()});}
             Cmd::StartDesktopHooks(project, session) => {
@@ -590,22 +680,39 @@ async fn run(
                 let root=match root.canonicalize(){Ok(p) if p.is_dir()=>p,_=>{ui.app.update(|s,_|s.desktop_hook_status="Choose an existing project folder first.".into());continue;}};
                 if let Some(poll)=hook_poll.take(){poll.store(false,Ordering::Relaxed);}
                 hook_reading=None;
+                seen_hook_events.clear();
+                desktop_replies.clear();
+                desktop_replies = DesktopReplies::default();
                 let path=crate::desktop_hooks::event_path(&root);let key=path.to_string_lossy().into_owned();
                 hook_observer_generation+=1;let generation=hook_observer_generation;
                 hook_offsets.insert(key.clone(),crate::desktop_hooks::baseline_offset(&path));hook_project=Some(root.to_string_lossy().into_owned());
                 hook_session=(!session.trim().is_empty()).then_some(session);
                 let running=Arc::new(AtomicBool::new(true));hook_poll=Some(running.clone());let tick=me.clone();let poll_root=root.to_string_lossy().into_owned();
                 std::thread::spawn(move||while running.load(Ordering::Relaxed){std::thread::sleep(Duration::from_secs(2));if !running.load(Ordering::Relaxed){break;}let _=tick.send(Cmd::ReadDesktopHooks(poll_root.clone(),generation));});
-                ui.app.update(|s,_|{s.desktop_hook_observing=true;s.desktop_hook_target=None;s.desktop_hook_status="Observing · initial records skipped; blank session means discovery only".into()});
+                ui.app.update(|s,_|{s.desktop_hook_observing=true;s.desktop_hook_target=None;s.desktop_reply_prompt=None;s.desktop_hook_sessions.clear();s.desktop_hook_status="Waiting for new prompts in this project".into()});
             }
-            Cmd::StopDesktopHooks=>{if let Some(poll)=hook_poll.take(){poll.store(false,Ordering::Relaxed);}hook_observer_generation+=1;hook_reading=None;hook_project=None;hook_session=None;ui.app.update(|s,_|{s.desktop_hook_observing=false;s.desktop_hook_status="Stopped".into();});}
+            Cmd::StopDesktopHooks => {
+                if let Some(poll) = hook_poll.take() {
+                    poll.store(false, Ordering::Relaxed);
+                }
+                hook_observer_generation += 1;
+                hook_reading = None;
+                hook_project = None;
+                hook_session = None;
+                desktop_replies.clear();
+                desktop_replies = DesktopReplies::default();
+                ui.app.update(|s, _| {
+                    s.desktop_hook_observing = false;
+                    s.desktop_reply_prompt = None;
+                    s.desktop_hook_status = "Stopped".into();
+                });
+            }
             Cmd::ReadDesktopHooks(project,generation) => {
                 if hook_reading.is_some() || generation!=hook_observer_generation {continue;}
                 let root=std::path::PathBuf::from(project.trim());let root=match root.canonicalize(){Ok(p) if p.is_dir()=>p,_=>continue};
                 let path=crate::desktop_hooks::event_path(&root);let key=root.to_string_lossy().into_owned();if hook_project.as_deref()!=Some(&key){continue;}
                 let spool_key=path.to_string_lossy().into_owned();let offset=*hook_offsets.entry(spool_key.clone()).or_insert_with(||crate::desktop_hooks::baseline_offset(&path));hook_reading=Some(generation);
                 let me=me.clone();std::thread::spawn(move||{let result=crate::desktop_hooks::read_new(&path,offset);let _=me.send(Cmd::DesktopHooksRead(key,generation,result));});
-                ui.app.update(|s,_|s.desktop_hook_status="Checking for new selected-session events…".into());
             }
             Cmd::SendPi(text) => {
                 if let Some(tx) = &pi_tx {
@@ -725,7 +832,7 @@ async fn run(
                         ) {
                             speech_cancel.store(true, Ordering::Relaxed);
                             speech_cancel = Arc::new(AtomicBool::new(false));
-                            speak(&cfg, reply, &ui, speech_cancel.clone());
+                            speak(&cfg, reply, &ui, speech_cancel.clone(), &mut speech_busy);
                         }
                     }
                     crate::codex::Event::ApprovalRequired {
@@ -822,7 +929,7 @@ async fn run(
                         {
                             speech_cancel.store(true, Ordering::Relaxed);
                             speech_cancel = Arc::new(AtomicBool::new(false));
-                            speak(&cfg, reply, &ui, speech_cancel.clone());
+                            speak(&cfg, reply, &ui, speech_cancel.clone(), &mut speech_busy);
                         }
                     }
                     crate::pi::Event::Error {
@@ -859,7 +966,7 @@ async fn run(
                 match event{
                     crate::claude::Event::Connected{session_id}=>{claude_session_id=Some(session_id.clone());ui.app.update(move|s,_|{s.claude_session_id=Some(session_id);s.claude_status="Connected · managed local session".into();});}
                     crate::claude::Event::Working{session_id} if claude_session_id.as_deref()==Some(&session_id)=>{speech_cancel.store(true,Ordering::Relaxed);ui.app.update(|s,_|{s.claude_status="Working".into();s.claude_reply=None;});}
-                    crate::claude::Event::Done{session_id,reply} if claude_session_id.as_deref()==Some(&session_id)=>{let playback=reply.clone();ui.app.update(move|s,_|{s.claude_status="Done · waiting for input".into();s.claude_reply=reply;});if let Some(text)=agent_reply_for_playback(playback,speak_agent_replies,speech_muted){speech_cancel.store(true,Ordering::Relaxed);speech_cancel=Arc::new(AtomicBool::new(false));speak(&cfg,text,&ui,speech_cancel.clone());}}
+                    crate::claude::Event::Done{session_id,reply} if claude_session_id.as_deref()==Some(&session_id)=>{let playback=reply.clone();ui.app.update(move|s,_|{s.claude_status="Done · waiting for input".into();s.claude_reply=reply;});if let Some(text)=agent_reply_for_playback(playback,speak_agent_replies,speech_muted){speech_cancel.store(true,Ordering::Relaxed);speech_cancel=Arc::new(AtomicBool::new(false));speak(&cfg,text,&ui,speech_cancel.clone(), &mut speech_busy);}}
                     crate::claude::Event::PermissionDenied{session_id,summary} if claude_session_id.as_deref()==Some(&session_id)=>{ui.app.update(move|s,_|s.claude_status=format!("Permission denied; no host approval UI is available: {summary}"));}
                     crate::claude::Event::Error{session_id,message} if session_id.as_ref().is_none_or(|id|claude_session_id.as_ref()==Some(id))=>{ui.app.update(move|s,_|s.claude_status=format!("Error · {message}"));if session_id.is_none(){claude_tx=None;claude_generation=None;claude_session_id=None;}}
                     crate::claude::Event::Disconnected=>{claude_tx=None;claude_generation=None;claude_session_id=None;ui.app.update(|s,_|{s.claude_session_id=None;s.claude_status="Disconnected".into();});}
@@ -874,25 +981,47 @@ async fn run(
                 Ok((_high_water_hint,events)) => {
                     if hook_reading==Some(generation) { hook_reading=None; }
                     if generation!=hook_observer_generation || hook_project.as_deref()!=Some(&key) { continue; }
-                    let mut playback=None;
                     for event in events {
-                        let discovered=event.session_id.clone();
-                        ui.app.update(move|s,_|{if !s.desktop_hook_sessions.contains(&discovered){s.desktop_hook_sessions.push(discovered);}});
-                        if !seen_hook_events.insert(event.record_id.clone()) { continue; }
-                        let turn_identity=event.turn_id.as_ref().map(|turn|format!("{}:{}:{}",event.provider,event.session_id,turn));
-                        let may_play=hook_event_matches(&event,generation,hook_observer_generation,&key,hook_project.as_deref(),hook_session.as_deref()) && turn_identity.as_ref().is_none_or(|id|announced_hook_turns.insert(id.clone()));
-                        let display=event.clone();let selected_session=hook_session.clone();
-                        ui.app.update(move|s,_|{
-                            if selected_session.as_deref()==Some(display.session_id.as_str()) && s.desktop_hook_observing {
-                                s.desktop_hook_target=Some(display.clone());
-                                s.desktop_hook_status=format!("{} · session {} · {}{}",display.provider,display.session_id,display.state,display.turn_id.as_deref().map(|t|format!(" · turn {t}")).unwrap_or_default());
+                        if !seen_hook_events.insert(event.record_id.clone()) {
+                            continue;
+                        }
+                        let matches = desktop_session_matches(hook_session.as_deref(), &event);
+                        let managed_session = match event.provider.as_str() {
+                            "codex" => codex_thread_id.as_deref(),
+                            "claude" => claude_session_id.as_deref(),
+                            _ => None,
+                        };
+                        if matches
+                            && desktop_replies.turns.accept(&event)
+                            && speak_agent_replies
+                            && !speech_muted
+                            && managed_session != Some(event.session_id.as_str())
+                        {
+                            desktop_replies.queued.push_back(event.clone());
+                        }
+                        ui.app.update(move |s, _| {
+                            if !s.desktop_hook_sessions.contains(&event.session_id) {
+                                s.desktop_hook_sessions.push(event.session_id.clone());
+                            }
+                            if matches && s.desktop_hook_observing {
+                                s.desktop_hook_status = format!("{} · {}", event.provider, event.state);
+                                s.desktop_hook_target = Some(event);
                             }
                         });
-                        if may_play { playback=event.reply; }
                     }
-                    if let Some(text)=agent_reply_for_playback(playback,speak_agent_replies && codex_tx.is_none() && pi_tx.is_none() && claude_tx.is_none(),speech_muted) {
-                        speech_cancel.store(true,Ordering::Relaxed);speech_cancel=Arc::new(AtomicBool::new(false));speak(&cfg,text,&ui,speech_cancel.clone());
-                    }
+                }
+            }
+            Cmd::DesktopVoiceFinished(generation, record_id, played) => {
+                if generation == hook_observer_generation
+                    && let Some(event) = desktop_replies.speech_finished(&record_id, played)
+                {
+                    ui.app.update(move |s, _| s.desktop_reply_prompt = Some(event));
+                }
+            }
+            Cmd::AnswerDesktopReply { record_id, record: false } => {
+                if desktop_replies.question(&record_id).is_some() {
+                    desktop_replies.current = None;
+                    ui.app.update(|s, _| s.desktop_reply_prompt = None);
                 }
             }
             Cmd::SpeakClipboard => {
@@ -907,19 +1036,28 @@ async fn run(
                     Ok(Ok(text)) if !text.trim().is_empty() => {
                         speech_cancel.store(true, Ordering::Relaxed);
                         speech_cancel = Arc::new(AtomicBool::new(false));
-                        speak(&cfg, text, &ui, speech_cancel.clone())
+                        speak(&cfg, text, &ui, speech_cancel.clone(), &mut speech_busy)
                     }
                     _ => ui.error("There's no text on the clipboard to speak.".into(), true),
                 }
             }
-            Cmd::VoiceDraft => {
-                if !matches!(mode, Mode::Idle) || voice_draft.is_some() {
+            command @ (Cmd::VoiceDraft | Cmd::AnswerDesktopReply { record: true, .. }) => {
+                let source = if let Cmd::AnswerDesktopReply { record_id, .. } = command {
+                    let Some(event) = desktop_replies.question(&record_id) else {
+                        continue;
+                    };
+                    Some((event.provider.clone(), event.session_id.clone()))
+                } else {
+                    None
+                };
+                if !matches!(mode, Mode::Idle) || voice_draft.is_some() || voice_draft_transcribing {
                     ui.error(
                         "Finish the current dictation before recording a voice draft.".into(),
                         true,
                     );
                     continue;
                 }
+                speech_cancel.store(true, Ordering::Relaxed);
                 let (recorder, audio) = match Recorder::start() {
                     Ok(recording) => recording,
                     Err(e) => {
@@ -943,14 +1081,43 @@ async fn run(
                     samples
                 });
                 voice_draft = Some((recorder, capture, sample_rate));
-                ui.app.update(|s, _| s.voice_draft_recording = true);
+                let answered = source.is_some();
+                voice_draft_source = source;
+                if answered {
+                    desktop_replies.current = None;
+                }
+                ui.app.update(move |s, _| {
+                    s.voice_draft_recording = true;
+                    if answered {
+                        s.desktop_reply_prompt = None;
+                    }
+                });
             }
             Cmd::PrepareReply(text) => {
                 ui.app.update(move |s, _| {
+                    s.desktop_reply_draft_from = None;
                     s.reply_draft = Some(rune::TextEdit::new(text));
                     s.notice = Some(crate::Notice::Info("Reply draft ready. No connected session is selected, so use Copy for manual handoff.".into()));
                 });
             }
+        }
+        let ready = speak_agent_replies && !speech_muted
+            && matches!(mode, Mode::Idle)
+            && voice_draft.is_none() && !voice_draft_transcribing
+            && !speech_busy.load(Ordering::Relaxed);
+        if let Some(event) = desktop_replies.next(ready)
+            && let Some(text) = &event.reply
+        {
+            let text = format!("{}\n\nWould you like to respond?", text.trim());
+            let record_id = event.record_id.clone();
+            let generation = hook_observer_generation;
+            let output = me.clone();
+            speech_cancel = Arc::new(AtomicBool::new(false));
+            desktop_replies.current = Some(DesktopPlayback::Speaking(event, speech_cancel.clone()));
+            speech_busy = Arc::new(AtomicBool::new(false));
+            speak_then(&cfg, text, &ui, speech_cancel.clone(), speech_busy.clone(), move |played| {
+                let _ = output.send(Cmd::DesktopVoiceFinished(generation, record_id, played));
+            });
         }
     }
 }
@@ -973,6 +1140,7 @@ fn finish_voice_draft(
     cfg: Config,
     me: mpsc::UnboundedSender<Cmd>,
     ui: Ui,
+    source: Option<(String, String)>,
 ) {
     recorder.stop();
     tokio::spawn(async move {
@@ -991,6 +1159,7 @@ fn finish_voice_draft(
         };
         match result {
             Ok(text) if !text.trim().is_empty() => ui.app.update(move |s, _| {
+                s.voice_draft_from = source;
                 s.voice_draft = Some(text.trim().to_string());
                 s.voice_draft_recording = false;
                 s.notice = Some(crate::Notice::Info(
@@ -1001,7 +1170,7 @@ fn finish_voice_draft(
             Err(e) => ui.error(format!("Voice draft failed: {e:#}"), true),
         }
         ui.hide_now();
-        let _ = me.send(Cmd::Finished);
+        let _ = me.send(Cmd::VoiceDraftFinished);
     });
 }
 
@@ -1186,7 +1355,20 @@ async fn deliver(cfg: &Config, result: anyhow::Result<String>, ui: &Ui) {
 }
 
 /// Speak on a thread of its own: audio output isn't `Send` on every platform.
-fn speak(cfg: &Config, text: String, ui: &Ui, cancelled: Arc<AtomicBool>) {
+fn speak(cfg: &Config, text: String, ui: &Ui, cancel: Arc<AtomicBool>, busy: &mut Arc<AtomicBool>) {
+    *busy = Arc::new(AtomicBool::new(false));
+    speak_then(cfg, text, ui, cancel, busy.clone(), |_| {});
+}
+
+fn speak_then(
+    cfg: &Config,
+    text: String,
+    ui: &Ui,
+    cancelled: Arc<AtomicBool>,
+    busy: Arc<AtomicBool>,
+    finished: impl FnOnce(bool) + Send + 'static,
+) {
+    busy.store(true, Ordering::Relaxed);
     let cfg = cfg.clone();
     let ui = ui.clone();
     let generation = ui.set(Phase::Speaking, cfg.dictation.show_overlay);
@@ -1195,25 +1377,44 @@ fn speak(cfg: &Config, text: String, ui: &Ui, cancelled: Arc<AtomicBool>) {
         let result = (|| -> anyhow::Result<()> {
             let player = Player::new(cfg.fish.tts_sample_rate)?;
             let http = reqwest::Client::new();
-            handle.block_on(tts::fish::synthesize(&http, &cfg.fish, text.trim(), |s| {
-                if cancelled.load(Ordering::Relaxed) {
-                    player.stop();
-                } else {
-                    player.push(s);
+            handle.block_on(async {
+                tokio::select! {
+                    biased;
+                    _ = wait_for_speech_cancel(&cancelled) => {}
+                    result = tts::fish::synthesize(&http, &cfg.fish, text.trim(), |samples| {
+                        if !cancelled.load(Ordering::Relaxed) {
+                            player.push(samples);
+                        }
+                    }) => { result?; }
                 }
-            }))?;
+                while !player.is_empty() && !cancelled.load(Ordering::Relaxed) {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                Ok::<_, anyhow::Error>(())
+            })?;
             if cancelled.load(Ordering::Relaxed) {
                 player.stop();
             }
-            player.wait();
             Ok(())
         })();
+        let played = result.is_ok() && !cancelled.load(Ordering::Relaxed);
         let _enter = handle.enter();
         match result {
             Ok(()) => ui.hide_later(generation, Duration::from_millis(0)),
-            Err(e) => ui.error(format!("Speaking failed: {e:#}"), true),
+            Err(e) if !cancelled.load(Ordering::Relaxed) => {
+                ui.error(format!("Speaking failed: {e:#}"), true);
+            }
+            Err(_) => {}
         }
+        busy.store(false, Ordering::Relaxed);
+        finished(played);
     });
+}
+
+async fn wait_for_speech_cancel(cancelled: &AtomicBool) {
+    while !cancelled.load(Ordering::Relaxed) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 /// Download a model on the engine runtime, reporting progress to the settings window.

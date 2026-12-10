@@ -220,6 +220,10 @@ impl Player {
         }
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.sink.empty()
+    }
+
     pub fn wait(&self) {
         self.sink.sleep_until_end();
     }

@@ -1020,7 +1020,7 @@ fn voice(s: &App, k: &Kit, hair: f32) -> El {
                 Button::new("Send draft to this Codex thread")
                     .variant(ButtonVariant::Neutral)
                     .on_press(|s: &mut App| {
-                        if let Some(text) = s.reply_draft.as_ref().and_then(crate::reply_text) {
+                        if let Some(text) = s.reply_draft.as_ref().filter(|_| s.desktop_reply_draft_from.is_none()).and_then(crate::reply_text) {
                             s.engine.send(crate::engine::Cmd::SendCodex(text));
                         } else {
                             s.notice = Some(crate::Notice::Error(
@@ -1069,7 +1069,7 @@ fn voice(s: &App, k: &Kit, hair: f32) -> El {
                 Button::new("Send draft to this Pi session")
                     .variant(ButtonVariant::Neutral)
                     .on_press(|s: &mut App| {
-                        if let Some(text) = s.reply_draft.as_ref().and_then(crate::reply_text) {
+                        if let Some(text) = s.reply_draft.as_ref().filter(|_| s.desktop_reply_draft_from.is_none()).and_then(crate::reply_text) {
                             s.engine.send(crate::engine::Cmd::SendPi(text));
                         } else {
                             s.notice = Some(crate::Notice::Error(
@@ -1099,7 +1099,7 @@ fn voice(s: &App, k: &Kit, hair: f32) -> El {
         reply=reply.child(text(format!("Claude session: {id}")).key("claude-session-id").font(k.ty.ui).color(k.c.text_muted));
         if let Some(answer)=&s.claude_reply { reply=reply.child(text(format!("Claude reply: {answer}")).key("claude-reply").font(k.ty.ui).color(k.c.text_base)); }
         reply=reply.child(Button::new("Disconnect Claude Code").variant(ButtonVariant::Ghost).on_press(|s:&mut App|s.engine.send(crate::engine::Cmd::DisconnectClaude)).build(k).key("disconnect-claude"));
-        if s.reply_draft.is_some() && desktop_origin.is_none() { reply=reply.child(Button::new("Send draft to this Claude session").variant(ButtonVariant::Neutral).on_press(|s:&mut App|{if let Some(text)=s.reply_draft.as_ref().and_then(crate::reply_text){s.engine.send(crate::engine::Cmd::SendClaude(text));}else{s.notice=Some(crate::Notice::Error("Edit or record a non-empty reply first.".into()));}}).build(k).key("send-claude")); }
+        if s.reply_draft.is_some() && desktop_origin.is_none() { reply=reply.child(Button::new("Send draft to this Claude session").variant(ButtonVariant::Neutral).on_press(|s:&mut App|{if let Some(text)=s.reply_draft.as_ref().filter(|_| s.desktop_reply_draft_from.is_none()).and_then(crate::reply_text){s.engine.send(crate::engine::Cmd::SendClaude(text));}else{s.notice=Some(crate::Notice::Error("Edit or record a non-empty reply first.".into()));}}).build(k).key("send-claude")); }
     } else if !s.claude_status.starts_with("Starting") { reply=reply.child(Button::new("Connect Claude Code in this folder").variant(ButtonVariant::Neutral).on_press(|s:&mut App|s.engine.send(crate::engine::Cmd::ConnectClaude(s.pi_project.text.trim().to_string()))).build(k).key("connect-claude")); }
     reply=reply.child(Button::new("List Orca sessions").variant(ButtonVariant::Neutral).on_press(|s:&mut App|s.engine.send(crate::engine::Cmd::ListOrca)).build(k).key("list-orca"));
     for session in &s.orca_sessions { reply=reply.child(text(format!("{} · {} · {} · {}",session.id,session.kind,session.title,session.state)).key(format!("orca-row-{}",session.id)).font(k.ty.ui).color(k.c.text_muted)); }
@@ -1112,7 +1112,7 @@ fn voice(s: &App, k: &Kit, hair: f32) -> El {
         let observed_id=s.orca_observed_id.as_deref().unwrap_or("unknown");
         reply=reply.child(text(format!("Observed target: {} Orca session · {}",kind,observed_id)).key("orca-target").font(k.ty.ui).color(k.c.text_base));
         if let Some(answer)=&s.orca_reply { let visible_answer=answer.clone();reply=reply.child(text(format!("Orca session history · latest assistant message (not correlated to a sent draft): {answer}")).key("orca-reply").font(k.ty.ui).color(k.c.text_base));if s.speak_agent_replies {reply=reply.child(Button::new("Play selected Orca session history").variant(ButtonVariant::Neutral).on_press(move|s:&mut App|{if let Some(id)=s.orca_observed_id.clone().filter(|id|id==s.orca_session_edit.text.trim()){s.engine.send(crate::engine::Cmd::PlayOrcaHistory(id,visible_answer.clone()));}}).build(k).key("play-orca-history"));}else{reply=reply.child(text("Enable agent reply playback to play this history message.").key("orca-playback-disabled").font(k.ty.ui).color(k.c.text_muted));} }
-        if kind=="chat" && s.orca_observed_id.as_deref()==Some(s.orca_session_edit.text.trim()) && s.reply_draft.is_some() && desktop_origin.is_none() && !s.orca_send_locked { reply=reply.child(Button::new("Send draft to this Orca chat").variant(ButtonVariant::Neutral).on_press(|s:&mut App|{if let Some(text)=s.reply_draft.as_ref().and_then(crate::reply_text){if let Some(id)=s.orca_observed_id.clone().filter(|id|id==s.orca_session_edit.text.trim()){s.engine.send(crate::engine::Cmd::SendOrca(id,text));}}else{s.notice=Some(crate::Notice::Error("Edit or record a non-empty reply first.".into()));}}).build(k).key("send-orca")); }
+        if kind=="chat" && s.orca_observed_id.as_deref()==Some(s.orca_session_edit.text.trim()) && s.reply_draft.is_some() && desktop_origin.is_none() && !s.orca_send_locked { reply=reply.child(Button::new("Send draft to this Orca chat").variant(ButtonVariant::Neutral).on_press(|s:&mut App|{if let Some(text)=s.reply_draft.as_ref().filter(|_| s.desktop_reply_draft_from.is_none()).and_then(crate::reply_text){if let Some(id)=s.orca_observed_id.clone().filter(|id|id==s.orca_session_edit.text.trim()){s.engine.send(crate::engine::Cmd::SendOrca(id,text));}}else{s.notice=Some(crate::Notice::Error("Edit or record a non-empty reply first.".into()));}}).build(k).key("send-orca")); }
         if kind=="chat" && s.orca_send_locked { reply=reply.child(text("Inspect this session before another send. The previous delivery may still be queued or running.").key("orca-send-locked").font(k.ty.ui).color(k.c.text_muted)); }
         if kind=="terminal" && s.reply_draft.is_some() { reply=reply.child(text("Terminal conversations are read-only here. Copy the reviewed draft and paste it in the selected Orca terminal yourself.").key("orca-terminal-manual").font(k.ty.ui).color(k.c.text_muted)); }
     }
