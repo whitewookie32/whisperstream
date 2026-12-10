@@ -8,6 +8,9 @@
     ],
     "StopFailure": [
       { "hooks": [{ "type": "command", "command": "whisperstream desktop-hook claude", "timeout": 3 }] }
+    ],
+    "Interrupt": [
+      { "hooks": [{ "type": "command", "command": "whisperstream desktop-hook claude", "timeout": 3 }] }
     ]
   }
 }
