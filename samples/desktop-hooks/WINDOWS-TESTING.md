@@ -1,4 +1,4 @@
-# Whisperstream voice.5 testing on Windows x64
+# Whisperstream voice.6 testing on Windows x64
 
 ## Verify the download
 
@@ -6,11 +6,17 @@ Download the unsigned installer or portable ZIP and `SHA256SUMS-windows` from th
 
 ```powershell
 Get-Content .\SHA256SUMS-windows
-Get-FileHash .\Whisperstream-Setup-0.3.3-voice.5-windows-x64.exe -Algorithm SHA256
-Get-FileHash .\whisperstream-0.3.3-voice.5-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\Whisperstream-Setup-0.3.3-voice.6-windows-x64.exe -Algorithm SHA256
+Get-FileHash .\whisperstream-0.3.3-voice.6-windows-x64.zip -Algorithm SHA256
 ```
 
 Use the command for the file you downloaded. Start the installed app or extract the ZIP and launch `whisperstream.exe`.
+
+## Try transcription and cleanup
+
+- Choose **Codex** under **Transcription → Service**, sign in with ChatGPT in Codex CLI, and record a short phrase. An audio-capable model must be available to your account. The transcript should arrive after you stop recording.
+- Choose **Codex** under **Transcript cleanup**. Save a prompt such as “Use bullets for action items” and check it on a new dictation. Clear the prompt to return to standard cleanup.
+- With the local S1-mini server running, choose **S1-mini** and try **Email** formatting on an English message with a greeting and a sign-off.
 
 ## Try the voice flow
 

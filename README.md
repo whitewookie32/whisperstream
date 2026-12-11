@@ -21,13 +21,13 @@ and the text is pasted where your cursor is. Process speech locally or use a spe
 
 Download from the [Releases](../../releases) page.
 
-The 0.3.0 test release includes Apple silicon Mac downloads only, named with `macOS-arm64` or `macos-arm64`. Intel Mac and Windows downloads remain on 0.2.0 and do not include local models or the new shortcut behavior.
+The 0.3.3-voice.6 prerelease includes downloads for Apple silicon and Intel Macs, and for Windows x64.
 
 | Platform | Download |
 |---|---|
-| macOS 11+ on Apple silicon | `Whisperstream-0.3.0-macOS-arm64.dmg`: open it and run **Whisperstream Setup** |
-| Apple silicon command line | `whisperstream-0.3.0-macos-arm64.zip` |
-| Intel Mac or Windows 10/11 | [0.2.0 downloads](https://github.com/whitewookie32/whisperstream/releases/tag/whisperstream-v0.2.0) |
+| Apple silicon and Intel Macs | `Whisperstream-0.3.3-voice.6-macOS.dmg`. Open it and run **Whisperstream Setup**. |
+| macOS command line | `whisperstream-0.3.3-voice.6-macos-universal.zip` |
+| Windows x64 | `Whisperstream-Setup-0.3.3-voice.6-windows-x64.exe` or `whisperstream-0.3.3-voice.6-windows-x64.zip` |
 
 Test builds are not notarised or code-signed with a paid certificate:
 

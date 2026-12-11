@@ -1,7 +1,7 @@
-name: Windows 0.3.3-voice.5 prerelease verification
+name: Whisperstream 0.3.3-voice.6 prerelease verification
 on:
   push:
-    branches: [codex/upstream-voice-integration]
+    branches: [bot/charles/whisperstream-voice6]
 permissions:
   contents: read
 jobs:
@@ -39,7 +39,7 @@ jobs:
           cargo build --release --locked --no-default-features -p whisperstream-setup --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE) { throw 'Installer build failed' }
           Remove-Item Env:WHISPERSTREAM_PAYLOAD
-          Copy-Item target/x86_64-pc-windows-msvc/release/whisperstream-setup.exe dist/Whisperstream-Setup-0.3.3-voice.5-windows-x64.exe
+          Copy-Item target/x86_64-pc-windows-msvc/release/whisperstream-setup.exe dist/Whisperstream-Setup-0.3.3-voice.6-windows-x64.exe
       - name: Verify executable metadata, command line, install, repair and uninstall
         run: |
           $ErrorActionPreference = 'Stop'
@@ -57,15 +57,15 @@ jobs:
             return $output
           }
           $app = (Resolve-Path target/x86_64-pc-windows-msvc/release/whisperstream.exe).Path
-          $setup = (Resolve-Path dist/Whisperstream-Setup-0.3.3-voice.5-windows-x64.exe).Path
+          $setup = (Resolve-Path dist/Whisperstream-Setup-0.3.3-voice.6-windows-x64.exe).Path
           foreach ($exe in @($app, $setup)) {
             $info = (Get-Item $exe).VersionInfo
-            if ($info.FileVersion -ne '0.3.3-voice.5' -or $info.ProductVersion -ne '0.3.3-voice.5') { throw "Incorrect version: $exe" }
+            if ($info.FileVersion -ne '0.3.3-voice.6' -or $info.ProductVersion -ne '0.3.3-voice.6') { throw "Incorrect version: $exe" }
           }
           $version = Invoke-Checked $app @('--version')
-          if ($version -notmatch '0\.3\.3-voice\.5') { throw "Incorrect CLI version: $version" }
+          if ($version -notmatch '0\.3\.3-voice\.6') { throw "Incorrect CLI version: $version" }
           $helpText = Invoke-Checked $app @('--help')
-          if ($helpText -notmatch 'transcribe') { throw 'CLI help is missing commands' }
+          if ($helpText -notmatch 'transcribe' -or $helpText -notmatch 'codex') { throw 'CLI help is missing transcription options' }
           $models = Invoke-Checked $app @('models', 'list')
           if ($models -notmatch 'parakeet' -or $models -notmatch 'qwen' -or $models -notmatch 'cohere') { throw 'Incomplete model catalog' }
           $smoke = Join-Path $env:TEMP ('whisperstream-hook-' + [guid]::NewGuid().ToString('N'))
@@ -116,7 +116,7 @@ jobs:
           $hash = (Get-FileHash $app -Algorithm SHA256).Hash
           if ((Get-FileHash $installed -Algorithm SHA256).Hash -ne $hash) { throw 'Installed app differs from payload' }
           $installedVersion = Invoke-Checked $installed @('--version')
-          if ($installedVersion -notmatch '0\.3\.3-voice\.5') { throw 'Installed app failed' }
+          if ($installedVersion -notmatch '0\.3\.3-voice\.6') { throw 'Installed app failed' }
           $null = Invoke-Checked $setup @('--quiet')
           if ((Get-FileHash $installed -Algorithm SHA256).Hash -ne $hash) { throw 'Repaired app differs from payload' }
           $null = Invoke-Checked $setup @('--uninstall', '--quiet')
@@ -137,11 +137,11 @@ jobs:
             $dependencies | Set-Content "validation/$name-dependencies.txt"
             if ($dependencies -match '(?i)(sherpa|onnxruntime|vcruntime|msvcp[0-9])[^\s]*\.dll') { throw 'Unbundled runtime dependency' }
           }
-          $stage = 'target/portable/whisperstream-0.3.3-voice.5-windows-x64'
+          $stage = 'target/portable/whisperstream-0.3.3-voice.6-windows-x64'
           New-Item -ItemType Directory -Force $stage | Out-Null
           Copy-Item target/x86_64-pc-windows-msvc/release/whisperstream.exe $stage
-          Compress-Archive -Path $stage -DestinationPath dist/whisperstream-0.3.3-voice.5-windows-x64.zip
-          Compress-Archive -Path samples/desktop-hooks/* -DestinationPath dist/whisperstream-0.3.3-voice.5-desktop-hooks.zip
+          Compress-Archive -Path $stage -DestinationPath dist/whisperstream-0.3.3-voice.6-windows-x64.zip
+          Compress-Archive -Path samples/desktop-hooks/* -DestinationPath dist/whisperstream-0.3.3-voice.6-desktop-hooks.zip
           Get-ChildItem dist -File | Sort-Object Name | ForEach-Object {
             "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
           } | Set-Content -Encoding utf8NoBOM dist/SHA256SUMS-windows
@@ -149,9 +149,72 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: whisperstream-0.3.3-voice.5-windows-x64
+          name: whisperstream-0.3.3-voice.6-windows-x64
           path: |
             dist/*
             validation/*
           if-no-files-found: warn
+          retention-days: 14
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      RUSTUP_TOOLCHAIN: 1.95.0
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Prepare toolchain
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          rustup target add --toolchain 1.95.0 aarch64-apple-darwin x86_64-apple-darwin
+          mkdir -p validation
+          git rev-parse HEAD > validation/source-commit.txt
+          rustc --version --verbose > validation/toolchain.txt
+      - name: Test on Apple silicon
+        run: cargo test --workspace --release --locked --no-default-features --target aarch64-apple-darwin
+      - name: Build universal macOS packages
+        run: cargo xtask dist mac
+      - name: Verify both architectures, app bundles, disk image and CLI
+        shell: bash
+        run: |
+          version=0.3.3-voice.6
+          setup_zip="dist/Whisperstream-Setup-$version-macOS.zip"
+          cli_zip="dist/whisperstream-$version-macos-universal.zip"
+          dmg="dist/Whisperstream-$version-macOS.dmg"
+          unzip -tq "$setup_zip"
+          unzip -tq "$cli_zip"
+          smoke=$(mktemp -d)
+          mkdir -p "$smoke/setup" "$smoke/cli" "$smoke/mount"
+          ditto -x -k "$setup_zip" "$smoke/setup"
+          ditto -x -k "$cli_zip" "$smoke/cli"
+          bundle="$smoke/setup/Whisperstream Setup.app"
+          setup="$bundle/Contents/MacOS/whisperstream-setup"
+          cli="$smoke/cli/whisperstream-$version-macos-universal/whisperstream"
+          lipo "$setup" -verify_arch arm64 x86_64
+          lipo "$cli" -verify_arch arm64 x86_64
+          codesign --verify --deep --strict "$bundle"
+          codesign --verify --strict "$cli"
+          test "$(plutil -extract CFBundleShortVersionString raw "$bundle/Contents/Info.plist")" = "$version"
+          test "$("$cli" --version)" = "whisperstream $version"
+          "$cli" --help > validation/cli-help.txt
+          grep -q codex validation/cli-help.txt
+          "$cli" models list > validation/models.txt
+          grep -qi parakeet validation/models.txt
+          hdiutil verify "$dmg"
+          hdiutil attach -readonly -nobrowse -mountpoint "$smoke/mount" "$dmg"
+          trap 'hdiutil detach "$smoke/mount"' EXIT
+          cmp "$setup" "$smoke/mount/Whisperstream Setup.app/Contents/MacOS/whisperstream-setup"
+          codesign --verify --deep --strict "$smoke/mount/Whisperstream Setup.app"
+          (cd dist && shasum -a 256 *.zip *.dmg > SHA256SUMS-macos)
+          cp dist/SHA256SUMS-macos validation/
+          echo "Universal arm64/x86_64 installer and CLI, bundle signatures and version, CLI help and model catalog, archive contents and mounted DMG passed." > validation/smoke-tests.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: whisperstream-0.3.3-voice.6-macos-universal
+          path: |
+            dist/*
+            validation/*
+          if-no-files-found: error
           retention-days: 14

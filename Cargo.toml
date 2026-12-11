@@ -4,7 +4,7 @@ members = ["crates/core", "crates/app", "crates/setup", "crates/xtask"]
 default-members = ["crates/core", "crates/app", "crates/setup"]
 
 [workspace.package]
-version = "0.3.3-voice.5"
+version = "0.3.3-voice.6"
 license = "GPL-3.0-only"
 repository = "https://github.com/whitewookie32/whisperstream"
 publish = false
