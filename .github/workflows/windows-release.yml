@@ -156,7 +156,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
   macos:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 60
     env:
       RUSTUP_TOOLCHAIN: 1.95.0
@@ -172,8 +172,8 @@ jobs:
           mkdir -p validation
           git rev-parse HEAD > validation/source-commit.txt
           rustc --version --verbose > validation/toolchain.txt
-      - name: Test on Apple silicon
-        run: cargo test --workspace --release --locked --no-default-features --target aarch64-apple-darwin
+      - name: Test on Intel macOS
+        run: cargo test --workspace --release --locked --no-default-features --target x86_64-apple-darwin
       - name: Build universal macOS packages
         run: cargo xtask dist mac
       - name: Verify both architectures, app bundles, disk image and CLI
