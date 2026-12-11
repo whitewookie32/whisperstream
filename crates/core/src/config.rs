@@ -18,6 +18,8 @@ pub enum SttProvider {
     Fish,
     /// Any OpenAI-compatible `POST {base_url}/audio/transcriptions` service.
     Openai,
+    /// Codex App Server with an audio-capable model.
+    Codex,
     /// On this computer, with a downloaded model (see [`crate::models`]).
     Local,
 }
@@ -40,6 +42,43 @@ pub struct CleanupConfig {
     pub provider: CleanupProvider,
     /// Optional Codex model override.
     pub model: String,
+    /// Optional formatting instructions for Codex transcript cleanup.
+    pub prompt: String,
+    pub s1_mini: S1MiniCleanup,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct S1MiniCleanup {
+    pub styling: S1Styling,
+    pub structure: S1Structure,
+    pub context: S1Context,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum S1Styling {
+    Casual,
+    SemiCasual,
+    #[default]
+    SemiFormal,
+    Formal,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum S1Structure {
+    #[default]
+    Prose,
+    Lists,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum S1Context {
+    #[default]
+    General,
+    Email,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -296,6 +335,27 @@ mod tests {
         assert_eq!(c.stt.provider, SttProvider::Local);
         assert!(!c.local.is_auto());
         assert_eq!(c.local.models_dir(), PathBuf::from("/m"));
+    }
+
+    #[test]
+    fn cleanup_controls_and_codex_provider_round_trip() {
+        let old: Config =
+            toml::from_str("[cleanup]\nprovider = \"codex\"\nmodel = \"example\"").unwrap();
+        assert!(old.cleanup.prompt.is_empty());
+        assert_eq!(old.cleanup.s1_mini, S1MiniCleanup::default());
+        let mut cfg = old;
+        cfg.cleanup.prompt = "Use bullets.\nPreserve product IDs.".into();
+        cfg.cleanup.s1_mini = S1MiniCleanup {
+            styling: S1Styling::Formal,
+            structure: S1Structure::Lists,
+            context: S1Context::Email,
+        };
+        cfg.stt.provider = SttProvider::Codex;
+        let saved: Config = toml::from_str(&cfg.to_toml().unwrap()).unwrap();
+        assert_eq!(saved.stt.provider, SttProvider::Codex);
+        assert_eq!(saved.cleanup.model, "example");
+        assert_eq!(saved.cleanup.prompt, cfg.cleanup.prompt);
+        assert_eq!(saved.cleanup.s1_mini, cfg.cleanup.s1_mini);
     }
 
     #[test]

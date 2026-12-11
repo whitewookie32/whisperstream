@@ -62,6 +62,18 @@ whisperstream --help
 
 Keys can also come from the `FISH_API_KEY` and `OPENAI_API_KEY` environment variables.
 
+### Transcribe with Codex
+
+Choose **Codex** under **Transcription → Service** and save. Install Codex CLI
+0.168 or newer and run `codex login` with ChatGPT. Whisperstream sends the
+finished recording to Codex and selects a model that advertises audio input
+for your account. You can also use `whisperstream --provider codex transcribe memo.wav`.
+The audio is sent to OpenAI after you stop recording.
+
+If your Codex account offers no audio-capable model, choose **OpenAI-style**
+with `https://api.openai.com/v1` and `gpt-transcribe`, and add an OpenAI API
+key under **Keys**. That service uses a separate OpenAI API account.
+
 ## Building
 
 Requires Rust 1.99.1 (pinned in `rust-toolchain.toml`).
@@ -98,10 +110,13 @@ If the provider fails or takes more than 45 seconds, Whisperstream delivers the
 original transcription.
 
 **Codex** uses the Codex CLI and sends the final transcript to OpenAI.
-Run `codex login` and select ChatGPT sign-in. For a particular Codex model,
-set `model` in the config file's `[cleanup]` section.
+Run `codex login` and select ChatGPT sign-in. Enter your own formatting
+instructions in **Codex cleanup prompt**. Clear the field to use the default
+cleanup. For a particular Codex model, set `model` in the config file's
+`[cleanup]` section.
 
-**S1-mini** processes English on your computer. With llama.cpp installed,
+**S1-mini** processes English on your computer. Choose a writing style,
+whether to allow lists, and general or email formatting. With llama.cpp installed,
 run this in a terminal while using Whisperstream. The first run downloads
 Superwhisper's quantized model.
 

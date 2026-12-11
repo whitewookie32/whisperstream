@@ -17,7 +17,7 @@ struct Cli {
     /// Config file (default: the platform config folder).
     #[arg(long, global = true)]
     config: Option<PathBuf>,
-    /// Override the speech-to-text provider: local, fish-realtime, fish or openai.
+    /// Override the speech-to-text provider: local, fish-realtime, fish, openai or codex.
     #[arg(long, global = true, value_parser = parse_provider)]
     provider: Option<SttProvider>,
     /// Language hint (ISO 639-1, e.g. "en").
@@ -100,8 +100,9 @@ fn parse_provider(s: &str) -> Result<SttProvider, String> {
         "fish-realtime" => Ok(SttProvider::FishRealtime),
         "fish" => Ok(SttProvider::Fish),
         "openai" => Ok(SttProvider::Openai),
+        "codex" => Ok(SttProvider::Codex),
         "local" => Ok(SttProvider::Local),
-        _ => Err("expected local, fish-realtime, fish or openai".into()),
+        _ => Err("expected local, fish-realtime, fish, openai or codex".into()),
     }
 }
 
@@ -150,6 +151,20 @@ pub fn main() -> Result<()> {
 #[cfg(test)]
 mod parser_tests {
     use super::*;
+
+    #[test]
+    fn codex_is_available_as_a_transcription_provider() {
+        let cli = Cli::try_parse_from([
+            "whisperstream",
+            "--provider",
+            "codex",
+            "transcribe",
+            "dictation.wav",
+        ])
+        .unwrap();
+        assert_eq!(cli.provider, Some(SttProvider::Codex));
+        assert!(matches!(cli.cmd, Cmd::Transcribe { .. }));
+    }
 
     #[test]
     fn desktop_hook_provider_does_not_shadow_global_stt_provider() {

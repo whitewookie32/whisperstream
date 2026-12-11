@@ -3,9 +3,9 @@
 //! (for `--script` and `--tree`) and an accessible name.
 
 use rune::{Color, Cx, El, ScrollSpec, TextStyle, Tx, col, el, icon, row, spacer, text};
-use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl, ShortcutRecorder, Switch, TextInput};
+use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl, ShortcutRecorder, Switch, TextArea, TextInput};
 use rune_theme_opencode::icons as oc;
-use whisperstream_core::config::{CleanupProvider, HotkeyMode, SttProvider};
+use whisperstream_core::config::{CleanupProvider, HotkeyMode, S1Context, S1Structure, S1Styling, SttProvider};
 use whisperstream_core::keys::Service;
 use whisperstream_core::models::{self, Model};
 use whisperstream_core::stt::LOCAL_AVAILABLE;
@@ -401,11 +401,12 @@ fn general(s: &App, k: &Kit, hair: f32) -> El {
     page
 }
 
-const PROVIDERS: [(SttProvider, &str); 4] = [
+const PROVIDERS: [(SttProvider, &str); 5] = [
     (SttProvider::Local, "Local"),
     (SttProvider::FishRealtime, "Fish live"),
     (SttProvider::Fish, "Fish"),
     (SttProvider::Openai, "OpenAI-style"),
+    (SttProvider::Codex, "Codex"),
 ];
 
 fn providers() -> &'static [(SttProvider, &'static str)] {
@@ -413,6 +414,123 @@ fn providers() -> &'static [(SttProvider, &'static str)] {
         &PROVIDERS
     } else {
         &PROVIDERS[1..]
+    }
+}
+
+fn cleanup_settings(f: &crate::Form, k: &Kit) -> Vec<El> {
+    match f.cleanup {
+        CleanupProvider::Codex => vec![setting(
+            k,
+            "cleanup-prompt",
+            "Codex cleanup prompt",
+            "Describe how to edit your transcript. Leave blank for standard cleanup.",
+            TextArea::new(&f.cleanup_prompt)
+                .label("Codex cleanup prompt")
+                .placeholder("For example, use bullets for action items.")
+                .width(Some(CONTROL_W))
+                .on_edit(|s: &mut App| &mut s.form.cleanup_prompt)
+                .build(k)
+                .key("cleanup-prompt"),
+        )],
+        CleanupProvider::S1Mini => {
+            let styling = [
+                S1Styling::Casual,
+                S1Styling::SemiCasual,
+                S1Styling::SemiFormal,
+                S1Styling::Formal,
+            ];
+            let structure = [S1Structure::Prose, S1Structure::Lists];
+            let context = [S1Context::General, S1Context::Email];
+            vec![
+                setting(
+                    k,
+                    "s1-style",
+                    "Writing style",
+                    "",
+                    SegmentedControl::new(
+                        &["Casual", "Semi-casual", "Semi-formal", "Formal"],
+                        styling
+                            .iter()
+                            .position(|style| *style == f.s1_cleanup.styling),
+                    )
+                    .label("Writing style")
+                    .width(Some(CONTROL_W + 32.0))
+                    .on_pick(move |s: &mut App, i: usize, _: &mut Tx| {
+                        s.form.s1_cleanup.styling = styling[i]
+                    })
+                    .build(k)
+                    .key("s1-style"),
+                ),
+                setting(
+                    k,
+                    "s1-structure",
+                    "Layout",
+                    "",
+                    SegmentedControl::new(
+                        &["Prose", "Allow lists"],
+                        structure
+                            .iter()
+                            .position(|value| *value == f.s1_cleanup.structure),
+                    )
+                    .label("Layout")
+                    .width(Some(CONTROL_W))
+                    .on_pick(move |s: &mut App, i: usize, _: &mut Tx| {
+                        s.form.s1_cleanup.structure = structure[i]
+                    })
+                    .build(k)
+                    .key("s1-structure"),
+                ),
+                setting(
+                    k,
+                    "s1-context",
+                    "Format",
+                    "",
+                    SegmentedControl::new(
+                        &["General", "Email"],
+                        context
+                            .iter()
+                            .position(|value| *value == f.s1_cleanup.context),
+                    )
+                    .label("Format")
+                    .width(Some(CONTROL_W))
+                    .on_pick(move |s: &mut App, i: usize, _: &mut Tx| {
+                        s.form.s1_cleanup.context = context[i]
+                    })
+                    .build(k)
+                    .key("s1-context"),
+                ),
+            ]
+        }
+        CleanupProvider::Off => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod cleanup_tests {
+    use super::*;
+    use whisperstream_core::config::Config;
+
+    #[test]
+    fn cleanup_options_render_and_survive_provider_switches() {
+        let cfg = Config::default();
+        let mut form = crate::Form::from(&cfg);
+        let kit = rune_theme_opencode::kit(false);
+        assert!(cleanup_settings(&form, kit).is_empty());
+
+        form.cleanup = CleanupProvider::Codex;
+        form.cleanup_prompt = rune::TextEdit::new("Use bullets.\nKeep names.");
+        assert_eq!(cleanup_settings(&form, kit).len(), 1);
+
+        form.cleanup = CleanupProvider::S1Mini;
+        form.s1_cleanup.context = S1Context::Email;
+        assert_eq!(cleanup_settings(&form, kit).len(), 3);
+
+        form.provider = SttProvider::Codex;
+        let saved = form.applied(&cfg);
+        let reopened = crate::Form::from(&saved);
+        assert_eq!(reopened.cleanup_prompt.text, "Use bullets.\nKeep names.");
+        assert_eq!(reopened.s1_cleanup.context, S1Context::Email);
+        assert_eq!(reopened.provider, SttProvider::Codex);
     }
 }
 
@@ -448,6 +566,9 @@ fn transcription(s: &App, k: &Kit, hair: f32) -> El {
         SttProvider::Openai => {
             "Any service with an OpenAI-style /audio/transcriptions endpoint: OpenAI, Groq, Fish Audio's compatible API or a local server."
         }
+        SttProvider::Codex => {
+            "Sends the recording to OpenAI after you stop. Requires Codex CLI, ChatGPT sign-in, and an audio-capable model."
+        }
         SttProvider::Local if LOCAL_AVAILABLE => {
             "On this computer with a downloaded model. Nothing leaves your machine."
         }
@@ -462,29 +583,26 @@ fn transcription(s: &App, k: &Kit, hair: f32) -> El {
             "Codex sends the transcript through your ChatGPT sign-in. S1-mini cleans English locally and requires a running llama-server.",
             cleanup,
         ),
-        setting(
+    ];
+    rows.extend(cleanup_settings(f, k));
+    rows.push(setting(
+        k,
+        "language",
+        "Language",
+        if f.provider == SttProvider::Local {
+            "A code such as en, es or de. Picks the recommended model; empty means English."
+        } else {
+            "A code such as en, es or de. Empty detects it."
+        },
+        field(
             k,
             "language",
             "Language",
-            if f.provider == SttProvider::Local {
-                "A code such as en, es or de. Picks the recommended model; empty means English."
-            } else {
-                "A code such as en, es or de. Empty detects it."
-            },
-            field(
-                k,
-                "language",
-                "Language",
-                &f.language,
-                if f.provider == SttProvider::Local {
-                    "English"
-                } else {
-                    "Automatic"
-                },
-                |s| &mut s.form.language,
-            ),
+            &f.language,
+            if f.provider == SttProvider::Local { "English" } else { "Automatic" },
+            |s| &mut s.form.language,
         ),
-    ];
+    ));
     if f.provider != SttProvider::Local {
         rows.push(setting(
             k,
@@ -549,7 +667,7 @@ fn transcription(s: &App, k: &Kit, hair: f32) -> El {
                 k,
                 "openai-model",
                 "Model",
-                "For example gpt-4o-transcribe or whisper-large-v3.",
+                "For example gpt-transcribe on OpenAI or whisper-large-v3 on a compatible service.",
                 field(
                     k,
                     "openai-model",
@@ -560,6 +678,7 @@ fn transcription(s: &App, k: &Kit, hair: f32) -> El {
                 ),
             ));
         }
+        SttProvider::Codex => {}
         SttProvider::Local => {
             let auto = f.local_model == "auto";
             rows.push(setting(

@@ -1,5 +1,6 @@
 //! Speech-to-text providers.
 
+mod codex;
 pub mod fish;
 pub mod fish_realtime;
 #[cfg(feature = "local")]
@@ -51,6 +52,7 @@ pub async fn transcribe(cfg: &Config, pcm: &Pcm) -> Result<String> {
     match cfg.stt.provider {
         SttProvider::Fish | SttProvider::FishRealtime => fish::transcribe(&http, &cfg.fish, &cfg.stt, pcm).await,
         SttProvider::Openai => openai::transcribe(&http, &cfg.openai, &cfg.stt, pcm).await,
+        SttProvider::Codex => codex::transcribe(&cfg.stt, pcm).await,
         #[cfg(feature = "local")]
         SttProvider::Local => local::transcribe(cfg, pcm).await,
         #[cfg(not(feature = "local"))]

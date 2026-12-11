@@ -4,7 +4,7 @@
 use std::{
     collections::{HashMap, VecDeque},
     io::{BufRead, BufReader, BufWriter, Write},
-    path::{Path, PathBuf},
+    path::Path,
     process::{Child, Command as ProcessCommand, Stdio},
     sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError},
     thread,
@@ -60,24 +60,9 @@ pub fn connect(project: &Path, events: Sender<Event>) -> Result<Sender<Command>,
         );
     }
     let cwd = project.to_string_lossy().into_owned();
-    let mut process = ProcessCommand::new(codex_executable());
+    let mut process = ProcessCommand::new(whisperstream_core::codex::executable());
     process.args(["app-server", "--stdio"]).current_dir(project);
     Ok(connect_with_command(process, events, cwd))
-}
-
-fn codex_executable() -> PathBuf {
-    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-        .map(|dir| dir.join(if cfg!(windows) { "codex.exe" } else { "codex" }))
-        .find(|path| path.is_file())
-        .or_else(|| {
-            [
-                PathBuf::from("/opt/homebrew/bin/codex"),
-                PathBuf::from("/usr/local/bin/codex"),
-            ]
-            .into_iter()
-            .find(|path| path.is_file())
-        })
-        .unwrap_or_else(|| PathBuf::from("codex"))
 }
 
 fn connect_with_command(

@@ -30,7 +30,7 @@ use rune::{
     Tray, TrayEvent, TraySpec, Tx,
 };
 use rune_kit::ShortcutRecorderState;
-use whisperstream_core::config::{Config, HotkeyMode, SttProvider};
+use whisperstream_core::config::{Config, HotkeyMode, S1MiniCleanup, SttProvider};
 use whisperstream_core::hold::{self, Chord};
 use whisperstream_core::keys::{self, Service};
 use whisperstream_core::models;
@@ -86,6 +86,8 @@ pub enum Notice {
 pub struct Form {
     pub provider: SttProvider,
     pub cleanup: whisperstream_core::config::CleanupProvider,
+    pub cleanup_prompt: TextEdit,
+    pub s1_cleanup: S1MiniCleanup,
     pub mode: HotkeyMode,
     pub paste: bool,
     pub restore: bool,
@@ -109,6 +111,8 @@ impl Form {
         Form {
             provider: cfg.stt.provider,
             cleanup: cfg.cleanup.provider,
+            cleanup_prompt: TextEdit::new(&cfg.cleanup.prompt),
+            s1_cleanup: cfg.cleanup.s1_mini,
             mode: cfg.dictation.hotkey_mode,
             paste: cfg.dictation.paste,
             restore: cfg.dictation.restore_clipboard,
@@ -139,6 +143,8 @@ impl Form {
         let text = |e: &TextEdit| e.text.trim().to_string();
         c.stt.provider = self.provider;
         c.cleanup.provider = self.cleanup;
+        c.cleanup.prompt = text(&self.cleanup_prompt);
+        c.cleanup.s1_mini = self.s1_cleanup;
         c.dictation.hotkey_mode = self.mode;
         c.dictation.paste = self.paste;
         c.dictation.restore_clipboard = self.restore;
